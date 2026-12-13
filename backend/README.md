@@ -2,7 +2,7 @@
 
 按 [前端接口文档](../前端接口文档.md) 的 v1 联调契约实现的本地试点后端。业务规则以 [spec.md](../spec.md) 为准；本实现覆盖组织与任职、工具发布与审批、下载分发、收藏评价、通知、驾驶舱、统计、排行、积分账本、审计、用量回传和只读 MCP 入口。
 
-架构与数据模型见 [../ARCHITECTURE.md](../ARCHITECTURE.md)。
+架构与数据模型见 [../ARCHITECTURE.md](../ARCHITECTURE.md)，后端开发规范见 [../BACKEND_DEVELOPMENT.md](../BACKEND_DEVELOPMENT.md)。
 
 > 当前定位：**本地试点 + MySQL/Redis 生产基线**。SQLite 仍只用于开发；生产走 MySQL/Alembic/多 worker + Redis 缓存。企业 SSO、真实文件扫描、对象存储和 Outbox 仍未接入，详见文末「与生产化的差距」。
 >

@@ -3,6 +3,7 @@
 > 版本：v1.0（对应仓库当前实现）
 > 范围：后端 FastAPI、MySQL/Redis、Vue 前端、测试与部署。
 > 代码基线：`backend/` + `src/`。当前测试环境是**演示部署**，生产接入要求见 [`PRODUCTION_DEPLOYMENT.md`](./PRODUCTION_DEPLOYMENT.md)。
+> 开发指南：[`BACKEND_DEVELOPMENT.md`](./BACKEND_DEVELOPMENT.md) · [`FRONTEND_DEVELOPMENT.md`](./FRONTEND_DEVELOPMENT.md)。
 
 ---
 

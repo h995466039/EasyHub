@@ -3,6 +3,8 @@
 开发对接：[前端接口文档](./前端接口文档.md)（联调草案，区分规格路由、建议补充和预留能力）。
 
 架构设计：[ARCHITECTURE.md](./ARCHITECTURE.md)（系统上下文、28 张表、状态机、关键流程、设计模式、并发/安全/前端/测试与债务）。
+后端开发：[BACKEND_DEVELOPMENT.md](./BACKEND_DEVELOPMENT.md)。
+前端开发：[FRONTEND_DEVELOPMENT.md](./FRONTEND_DEVELOPMENT.md)。
 生产部署：[PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md)。
 
 ## 已部署测试环境
