@@ -1,0 +1,168 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch, nextTick, type Component } from 'vue'
+import { ChevronDown, Bell, Plus, Layers, Check, X, Users, Bookmark, ShieldCheck, UserRound, Medal, Building2, LogOut } from 'lucide-vue-next'
+import { view, views, selectView } from './store'
+import Dashboard from './Dashboard.vue'
+import Administration from './Administration.vue'
+import AreaPicker from './AreaPicker.vue'
+import { Gauge, Store, Trophy } from 'lucide-vue-next'
+import DemoBar from './DemoBar.vue'
+import { isDemo } from './store'
+import { accountRole, canAdmin, reviewer, roleName } from './store'
+import { Settings2 } from 'lucide-vue-next'
+import { domains, number } from './model'
+import { accounts, team } from './data'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices } from './store'
+import ApiLogin from './ApiLogin.vue'
+import Market from './Market.vue'
+import Workspace from './Workspace.vue'
+import Detail from './Detail.vue'
+import Publish from './Publish.vue'
+import AppIcon from './AppIcon.vue'
+import CommandDeck from './CommandDeck.vue'
+import { Moon, Sun } from 'lucide-vue-next'
+import './night.css'
+import './daylight.css'
+import daylightMark from './assets/easyhub-logo.png'
+import nightMark from './assets/easyhub-logo-inverse.png'
+const deck=ref<InstanceType<typeof CommandDeck>>()
+const themeKey=isDemo?'easyhub:showcase:v1:skin':'easyhub:skin'
+const dark=ref(false)
+try {dark.value=localStorage.getItem(themeKey)==='night-v2'} catch { /* Browser storage is optional. */ }
+watch(dark,(enabled,old)=>{
+  document.documentElement.classList.toggle('night',enabled)
+  if(old!==undefined) {
+    try {localStorage.setItem(themeKey,enabled?'night-v2':'light')}catch { /* Keep the session theme. */ }
+  }
+},{immediate:true,flush:'sync'})
+function glow(e:PointerEvent){
+  if(e.pointerType==='touch'||!dark.value||matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const el=(e.target as Element).closest<HTMLElement>('.mast,.kpi,.resource,.leader')
+  if(!el) return
+  const bounds=el.getBoundingClientRect()
+  const x=(e.clientX-bounds.left)/bounds.width, y=(e.clientY-bounds.top)/bounds.height
+  el.style.setProperty('--spot-x',`${x*100}%`);el.style.setProperty('--spot-y',`${y*100}%`)
+  if(el.classList.contains('mast')) el.style.setProperty('--drift',`${(x-.5)*18}px`)
+}
+const market = ref<InstanceType<typeof Market>>()
+const dialog = ref<HTMLDialogElement>()
+const pages = computed(() => apiMode
+  ? ['工具集市','我的空间'] as const
+  : ['驾驶舱','工具集市','排行榜','我的空间'] as const)
+const navIcons: Record<string, Component> = { '驾驶舱': Gauge, '工具集市': Store, '排行榜': Trophy, '我的空间': UserRound }
+const works = computed(() => library.value.filter(e=>e.author===profile.value))
+const unread = computed(() => notices.value.some(n=>!n.read))
+function handleKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') { menu.value = ''; return }
+  if (e.key==='/' && !e.ctrlKey && !e.metaKey && !document.querySelector('dialog[open]') && !(e.target instanceof HTMLInputElement)) {
+    e.preventDefault(); menu.value = ''; if (market.value) market.value.focus();else deck.value?.open()
+  }
+}
+watch(modal, async value => {
+  if (!value) return dialog.value?.close()
+  await nextTick(); dialog.value?.showModal(); dialog.value?.scrollTo(0,0)
+})
+onMounted(() => {
+  window.addEventListener('hashchange',openHash); window.addEventListener('keydown',handleKey)
+  if (location.hash) openHash()
+})
+onUnmounted(() => {
+  window.removeEventListener('hashchange',openHash); window.removeEventListener('keydown',handleKey)
+})
+</script>
+<template>
+  <ApiLogin v-if="apiMode && !apiAuthenticated" />
+  <div v-else class="app" @click="menu=''" @pointermove.passive="glow">
+    <DemoBar v-if="isDemo"/>
+    <header>
+      <div class="frame row topbar">
+        <button class="brand row" @click="navigate('驾驶舱')" aria-label="Easy Hub 首页">
+          <img class="brand-mark" :src="dark?nightMark:daylightMark" width="38" height="38" alt="" draggable="false"/>
+          <img class="brand-type" src="./assets/hub-wordmark.svg" alt="Easy Hub" width="118" height="17" draggable="false"/>
+        </button>
+        <nav class="row">
+          <button v-for="p in pages" :key="p" :aria-current="page===p?'page':undefined" :class="{current:page===p}" @click="navigate(p)"><component :is="navIcons[p]" :size="17"/>{{ p }}</button>
+          <button v-if="reviewer" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="queue.length">{{ queue.length }}</sup></button>
+          <button v-if="canAdmin" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">系统管理</button>
+        </nav>
+        <div class="row actions">
+          <CommandDeck ref="deck" v-model="dark"/>
+          <AreaPicker v-if="page==='工具集市'||page==='排行榜'"/>
+          <div class="anchor view-anchor" v-else @click.stop>
+            <button class="row view-picker" :title="`${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
+              <Building2 :size="17"/><span>{{ view.scope }}</span><span>{{ view.label }}</span><ChevronDown :size="14"/>
+            </button>
+            <div v-if="menu==='views'" class="popover view-options">
+              <small>驾驶舱视角</small>
+              <button v-for="v in views" :key="v.id" :class="{accent:v.id===view.id}" @click="selectView(v.id)">
+                <span>{{ v.label }} · {{ v.scope }}<small class="role-caption">{{ roleName(v.roleId) }}</small></span><Check v-if="v.id===view.id" :size="16"/>
+              </button>
+            </div>
+          </div>
+          <button v-if="!apiMode" class="primary launch" aria-label="发布工具" title="发布工具" @click="publish()"><Plus :size="19"/><span>发布工具</span></button>
+          <button class="icon-btn theme-switch" :title="dark?'切换浅色主题':'切换夜航主题'" :aria-label="dark?'切换浅色主题':'切换夜航主题'" @click="dark=!dark"><component :is="dark?Sun:Moon" :key="String(dark)" :size="19"/></button>
+          <div class="anchor" @click.stop>
+            <button class="icon-btn bell" :class="{dot:unread}" aria-label="通知" title="通知" @click="toggle('notices')"><Bell :size="21"/></button>
+            <div class="popover notes" v-if="menu==='notices'">
+              <div class="row"><strong>消息通知</strong><button v-if="unread" class="accent" @click="markAllNotices">全部已读</button></div>
+              <p class="minor" v-if="!notices.length">暂无新消息</p>
+              <button v-for="(n,i) in notices" :key="i" @click="openNotice(n)" :class="{unread:!n.read}">{{ n.text }}</button>
+            </div>
+          </div>
+          <div class="anchor" @click.stop>
+            <button class="user row" aria-label="个人菜单" @click="toggle('user')" :title="`${me.name} · ${accountRole(hub.uid)}`"><img :src="me.face" alt=""/><ChevronDown :size="14"/></button>
+            <div class="popover usermenu" v-if="menu==='user'">
+              <div><strong>{{ me.name }}</strong><p class="minor">{{ me.domain }} · {{ accountRole(hub.uid) }}</p></div>
+              <button @click="toSpace('我的发布')"><UserRound/>我的发布</button>
+              <button @click="toSpace('草稿箱')"><Layers/>草稿箱</button>
+              <button @click="toSpace('我的收藏')"><Bookmark/>我的收藏</button>
+              <button v-if="reviewer" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
+              <button class="admin-menu" v-if="canAdmin" @click="navigate('系统管理')"><Settings2/>系统管理</button>
+              <button @click="modal='rules'"><Medal/>积分规则</button>
+              <button class="menu-find" @click="deck?.open()"><Gauge/>快速搜索</button>
+              <button v-if="!apiMode" @click="modal='switch'"><Users/>切换演示身份</button>
+              <button v-else @click="logoutApi()"><LogOut/>退出登录</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div v-if="apiMode && apiError" class="api-banner error" role="alert">后端连接失败：{{ apiError }}。请确认 API 已启动并配置了 VITE_API_BASE_URL。</div>
+    <div v-else-if="apiMode && !apiReady" class="api-banner">正在从 Easy Hub 后端加载真实数据…</div>
+    <Dashboard v-if="page==='驾驶舱' && !apiMode" :key="view.id"/>
+    <Administration v-else-if="page==='系统管理' && canAdmin"/>
+    <Market v-else-if="page==='工具集市'" ref="market"/>
+    <Workspace v-else :key="page"/>
+    <dialog ref="dialog" :class="{wide:modal==='publish'||modal==='detail'||modal==='review'}" @cancel.prevent="closeModal" @click.self="modal!=='publish' && closeModal()" aria-labelledby="dialog-name">
+      <div class="dialog-wrap" v-if="modal" :key="modal">
+        <button class="icon-btn close" aria-label="关闭窗口" @click="closeModal"><X :size="21"/></button>
+        <Publish v-if="modal==='publish'"/>
+        <Detail v-else-if="(modal==='detail'||modal==='review') && selected" :item="selected" :key="selected.id"/>
+        <section v-else-if="modal==='switch'">
+          <h2 id="dialog-name">切换演示身份</h2>
+          <p class="minor">本机演示数据 · 身份与操作仅保存在当前浏览器</p>
+          <button class="account row" v-for="i in accounts" :key="i" @click="switchUser(i)">
+            <img :src="team[i].face" alt=""/><div><strong>{{ team[i].name }}</strong><span class="minor">{{ team[i].domain }}</span></div><span class="account-role">{{ accountRole(i) }}</span><Check :size="17" class="accent" v-if="i===hub.uid"/>
+          </button>
+        </section>
+        <section v-else-if="modal==='person'">
+          <h2 id="dialog-name" class="row person-name"><img :src="team[profile].face" alt=""/>{{ team[profile].name }}<small>{{ team[profile].domain }}</small></h2>
+          <h3>已分享 {{ number(works.length) }} 个工具</h3>
+          <button class="account row" v-for="e in works" :key="e.id" @click="openDetail(e)"><AppIcon :name="e.icon"/><strong>{{ e.name }}</strong><span class="minor">{{ e.kind }}</span></button>
+        </section>
+        <section class="rules" v-else>
+          <h2 id="dialog-name">贡献积分规则</h2>
+          <p>以当前领域内有权查看的上架工具为准。贡献者积分为其工具积分之和。</p>
+          <div v-for="[k,v] in [['首次上架','20 分 / 工具'],['首次有效使用','1 分 / 人'],['有效收藏','2 分 / 人'],['4 星及以上好评','3 分 / 人']]" :key="k" class="row"><span>{{ k }}</span><strong>{{ v }}</strong></div>
+          <p class="minor">试点 v1 · 演示数据。下载、访问和作者本人互动不加分。同一人对同一工具的每项行为只计一次，取消收藏、修改评价或归档后重新计算。</p>
+        </section>
+      </div>
+      <div v-if="message && modal" class="toast" role="status">{{ message }}</div>
+    </dialog>
+    <div class="toast" v-if="message&&!modal" role="status">{{ message }}</div>
+  </div>
+</template>
+<style scoped>
+.api-banner{padding:10px 24px;background:#eef7ff;color:#285b82;border-bottom:1px solid #cfe6f7;font-size:13px}
+.api-banner.error{background:#fff1ef;color:#9c3424;border-color:#f3cec7}
+</style>

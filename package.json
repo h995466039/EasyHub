@@ -1,0 +1,28 @@
+{
+  "name": "easy-hub",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "vite --mode api-dev",
+    "demo": "npm run check && vite build --mode demo --outDir demo --emptyOutDir=false",
+    "check": "vue-tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "build": "npm run check && vite build",
+    "build:api": "npm run check && vite build --mode api --outDir dist-api",
+    "build:deploy": "npm run check && vite build --mode deploy --outDir dist-deploy"
+  },
+  "dependencies": {
+    "vue": "^3.5.26",
+    "lucide-vue-next": "^0.562.0",
+    "@fontsource-variable/inter": "^5.2.8"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.3",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1",
+    "vite-plugin-singlefile": "^2.3.0",
+    "vue-tsc": "^3.2.2"
+  }
+}

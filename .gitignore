@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-api/
+dist-deploy/
+.design-env/
+.preview/
+*.log
+.DS_Store

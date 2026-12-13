@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 262 36" fill="#161f2b">
+  <title>Easy Hub</title>
+  <path d="M0 0h34l-5 8H0Zm0 14h29v7H10v7h23v8H0Z"/>
+  <path d="M36 36 53 0h12l17 36H70L59 10 48 36Z"/>
+  <path d="M119 0l-4 8H93v6h19l6 6v10l-6 6H82l4-8h22v-6H89l-6-6V6l6-6Z"/>
+  <path d="M120 0h12l10 13 10-13h12l-17 22v14h-10V22Z"/>
+  <path d="M176 0h10v14h14V0h10v36h-10V22h-14v14h-10Z" transform="translate(38 0) scale(.78 1)"/>
+  <path d="M206 0h8v27h12V0h8v30l-6 6h-16l-6-6Z"/>
+  <path fill-rule="evenodd" d="M238 0h19l5 5v10l-3 3 3 3v10l-5 5h-19Zm8 7v7h8V7Zm0 14v8h8v-8Z"/>
+</svg>

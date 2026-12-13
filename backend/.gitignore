@@ -1,0 +1,31 @@
+# Easy Hub backend artifacts
+var/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.db
+*.db-journal
+
+# Playwright E2E scratch data; the generated report is kept.
+e2e/e2e.db
+e2e/run.db
+e2e/run.db-*
+e2e/storage/
+e2e/run-storage/
+e2e/server.log
+e2e/fixtures/
+e2e/op_*.png
+e2e/__pycache__/
+e2e/scale.db*
+e2e/scale-storage/
+e2e/load-server.log
+e2e/regression-run.log
+e2e/*.log
+.pg/
+migrations/versions/__pycache__/
+deploy/easyhub.env
+deploy/*.env
+!deploy/easyhub.env.example

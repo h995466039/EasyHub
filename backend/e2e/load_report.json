@@ -1,0 +1,67 @@
+{
+  "generated_at": "2026-12-13T16:44:07+08:00",
+  "base_url": "http://127.0.0.1:8032",
+  "database": "MySQL",
+  "cache": "Redis",
+  "workers": 4,
+  "concurrency": 200,
+  "duration_seconds": 21.97,
+  "sessions": 45,
+  "requests": 2484,
+  "rps": 113.1,
+  "success_rate": 100.0,
+  "latency_ms": {
+    "p50": 1524.2,
+    "p95": 3644.5,
+    "p99": 4779.2,
+    "max": 6228.6
+  },
+  "status_counts": {
+    "200": 2484
+  },
+  "endpoints": {
+    "department_dashboard": {
+      "requests": 250,
+      "errors": 0,
+      "p50_ms": 1277.8,
+      "p95_ms": 2675.1,
+      "p99_ms": 3129.9
+    },
+    "me": {
+      "requests": 298,
+      "errors": 0,
+      "p50_ms": 1455.8,
+      "p95_ms": 2860.4,
+      "p99_ms": 3956.8
+    },
+    "rankings": {
+      "requests": 172,
+      "errors": 0,
+      "p50_ms": 1108.9,
+      "p95_ms": 2273.3,
+      "p99_ms": 2856.7
+    },
+    "statistics": {
+      "requests": 308,
+      "errors": 0,
+      "p50_ms": 1314.7,
+      "p95_ms": 2742.8,
+      "p99_ms": 3146.7
+    },
+    "tool_detail": {
+      "requests": 568,
+      "errors": 0,
+      "p50_ms": 2774.2,
+      "p95_ms": 4701.4,
+      "p99_ms": 5492.3
+    },
+    "tools_list": {
+      "requests": 888,
+      "errors": 0,
+      "p50_ms": 1107.7,
+      "p95_ms": 2615.1,
+      "p99_ms": 3259.9
+    }
+  },
+  "errors": []
+}

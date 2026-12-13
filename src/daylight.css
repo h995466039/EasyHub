@@ -1,0 +1,71 @@
+/* White workspace. Keep these rules separate from the optional night palette. */
+html:not(.night){color-scheme:light;--bg:#f7f8fa;--line:#e8eaee;--ink:#20242b;--muted:#6c7582;--orange:#eb591e}
+html:not(.night) .app {
+  & .demo-strip{background:#fafbfc;color:#576172;border-bottom:1px solid var(--line)}
+  & .tour{min-height:36px;font-size:12px}
+  & .tour :is(.actor,ol){color:#626c79}
+  & .tour strong svg,& .tour .next{color:#cb4912}
+  & .tour li span{border-color:#cfd5dd;color:#697584}
+  & .tour li[aria-current]{color:#bc430e}
+  & .tour li[aria-current] span{color:white;background:var(--orange);border-color:var(--orange)}
+  & .tour li.done svg{color:#128367}
+  & .tour button:hover{background:#eef1f5;color:#253044}
+  & header{border-color:var(--line);box-shadow:none}
+  & .dashboard .mast{background:#fff;border-bottom:1px solid var(--line)}
+  & .dashboard .mast:before{width:min(54%,570px);height:100%;right:4%;opacity:.78;animation:none;filter:saturate(.76);background-size:contain;mask-image:linear-gradient(90deg,transparent,#000 37%,#000 84%,transparent),linear-gradient(0deg,transparent,#000 19%,#000 79%,transparent);mask-composite:intersect}
+  & .dashboard .mast-content{min-height:142px;padding:21px 0}
+  & .dashboard .mast h1{font-size:25px;font-weight:670}
+  & .dashboard .meta{color:var(--muted);margin-top:7px}
+  & .dashboard .meta span+span{border-color:#dfe2e7}
+  & .dashboard .dashboard-grid{margin-top:18px;--gap:16px}
+  & .cockpit-tabs{background:#f4f5f7;border:0;padding:3px;gap:2px}
+  & .cockpit-tabs button[aria-pressed=true],& .cockpit-tabs .personal-mode[aria-pressed=true]{background:white!important;color:var(--orange);box-shadow:0 1px 3px #19233817}
+  & .operations .directions button[aria-pressed=true]{background:#e4f6f1;color:#0a745f}
+  & .shortcuts{margin-top:6px}
+  & .shortcuts button svg:first-child{color:#728093}
+  & .shortcuts button:hover{background:#f6f7f9}
+  & .surface,& .market aside{box-shadow:none;border-color:var(--line)}
+  & .dashboard .kpi{gap:4px;padding-block:16px;animation:none}
+  & .dashboard .kpi-icon{transform:none;top:16px;width:36px;height:36px}
+  & .dashboard .kpi-icon svg{width:19px;animation:none}
+  & .dashboard .value{font-size:28px;font-weight:650}
+  & .dashboard .kpi:hover,& .resource:hover{transform:none;box-shadow:none;border-color:#ccd2da;background:#fcfcfd}
+  & .dashboard .kpi:hover .kpi-icon{box-shadow:none}
+  & .dashboard .fast-tools button{background:white;font-size:12px;min-height:33px}
+  & .dashboard .fast-tools .task-symbol{background:transparent;color:#748093}
+  & .dashboard .fast-tools button:hover{background:#f6f7f9;color:var(--orange)}
+  & .dashboard .plot .fill{opacity:.5;animation:none}
+  & .dashboard .plot .current-line{stroke-width:2.25;animation-duration:.38s}
+  & .dashboard .plot .sample{animation-delay:.16s}
+  & .dashboard .plot .prior{stroke-width:1.6}
+  & .search-band{background:#fff;border-color:var(--line)}
+  & .search-band:before,& .art:before{display:none}
+  & .search-band .banner{height:210px}
+  & .search-band .art{width:32%;height:87%;filter:none;animation:none}
+  & .search-band h1{font-size:29px;font-weight:680}
+  & .search-band .search{border-color:#dce0e7;box-shadow:0 2px 7px #19233808}
+  & .search-band .search:focus-within{border-color:#ed895b;box-shadow:0 0 0 3px #ff702014}
+  & .primary:hover{box-shadow:none}
+  & .market .categories button.active{background:#fff0e8;color:#c94a18}
+  & .resource:hover .app-icon,& .brand:hover svg{transform:none}
+  & .cards>*,& .trend,& .history,& .tasks{animation:none}
+  @media(max-width:760px){
+    & .dashboard .dashboard-grid{margin-top:12px;--gap:11px}
+    & .dashboard .mast h1{font-size:22px}
+    & .dashboard .mast-content{padding:14px 0;min-height:0}
+    & .dashboard .mast:before{width:45%;height:102px;right:0}
+    & .dashboard .kpi-icon{width:26px;height:26px;top:12px}
+    & .dashboard .kpi-icon svg{width:15px}
+    & .dashboard .kpi{padding-block:12px}
+    & .dashboard .value{font-size:23px}
+    & .cockpit-heading{gap:7px}
+    & .dashboard .fast-tools button>svg{display:none}
+    & .search-band .banner{height:182px}
+    & .search-band h1{font-size:22px}
+  }
+  @media(max-width:680px){
+    & .search-band .art{width:105px;height:62px;right:0;top:4px}
+    & .dashboard .mast:before{display:none}
+  }
+  @media(max-width:380px){& .search-band .art{display:none}}
+}

@@ -1,0 +1,570 @@
+<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Easy Hub 后端浏览器验收报告</title>
+<style>
+        :root { --bg:#f4f6f9; --card:#fff; --ink:#182230; --muted:#657080; --line:#dfe4ec;
+          --pass:#0f8a5f; --pass-bg:#e7f7ef; --fail:#c0392b; --fail-bg:#fdecea; --accent:#f26a1b; }
+        * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--ink);
+          font:15px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+        header { background:linear-gradient(120deg,#1b2433,#2c394d); color:#fff; padding:38px 40px; }
+        header h1 { margin:0 0 8px; font-size:29px; letter-spacing:.3px; }
+        header p { margin:0; color:#c7d1df; }
+        main { max-width:1240px; margin:26px auto 70px; padding:0 22px; }
+        .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; }
+        .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+        .card .num { font-size:28px; font-weight:700; } .card .label { color:var(--muted); font-size:13px; }
+        .card.pass .num { color:var(--pass); } .card.fail .num { color:var(--fail); }
+        section { background:var(--card); border:1px solid var(--line); border-radius:14px;
+          padding:22px 24px; margin-top:20px; }
+        h2 { margin:0 0 14px; font-size:20px; } h3 { font-size:17px; margin:22px 0 8px; }
+        table { width:100%; border-collapse:collapse; font-size:13.5px; }
+        th,td { border-bottom:1px solid var(--line); padding:8px 9px; text-align:left; vertical-align:top; }
+        th { color:var(--muted); font-weight:600; background:#fafbfd; }
+        tr:hover td { background:#fcfdff; }
+        code { background:#f0f3f7; padding:1px 5px; border-radius:4px; font-size:12.5px; }
+        .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-weight:700; font-size:11.5px; }
+        .badge.pass { background:var(--pass-bg); color:var(--pass); }
+        .badge.fail { background:var(--fail-bg); color:var(--fail); }
+        .muted { color:var(--muted); }
+        details { border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:10px 0; }
+        details summary { cursor:pointer; font-weight:600; }
+        details img { width:100%; max-width:1150px; border:1px solid var(--line); border-radius:8px; margin-top:10px; }
+        .error { background:var(--fail-bg); border-left:4px solid var(--fail); padding:10px 12px;
+          border-radius:6px; white-space:pre-wrap; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; }
+        .ok { background:var(--pass-bg); border-left:4px solid var(--pass); padding:10px 12px; border-radius:6px; }
+        .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+        @media (max-width:760px) { .grid2 { grid-template-columns:1fr; } }
+        footer { max-width:1240px; margin:0 auto 40px; padding:0 24px; color:var(--muted); font-size:13px; }
+        </style>
+</head><body>
+<header><h1>Easy Hub 后端浏览器验收报告</h1>
+<p>Playwright · Swagger UI 真实点击 · 170 次操作 · 76/90 个操作覆盖 · 2026-12-13T14:04:36+08:00</p></header><main>
+<div class='cards'>
+<div class='card'><div class='num'>32</div><div class='label'>用例总数</div></div>
+<div class='card pass'><div class='num'>32</div><div class='label'>通过</div></div>
+<div class='card fail'><div class='num'>0</div><div class='label'>失败</div></div>
+<div class='card'><div class='num'>100.0%</div><div class='label'>通过率</div></div>
+<div class='card'><div class='num'>170</div><div class='label'>真实点击操作</div></div>
+<div class='card'><div class='num'>76/90</div><div class='label'>Swagger 操作覆盖</div></div>
+<div class='card'><div class='num'>247.1s</div><div class='label'>总耗时</div></div>
+</div>
+<section><div class='ok'><b>全部浏览器用例通过。</b> 最终构建未发现阻断级缺陷；本轮发现的两个边界缺陷已修复并补充单测。下载摘要、权限隔离、审批前置条件与积分账本均按契约返回。</div></section>
+<section><h2>本轮发现并修复</h2><ul>
+<li><code>POST /me/notifications/read-all</code> 在 <code>through</code> 为非法字符串时曾返回 500；已改为 422，并补充 <code>tests/test_edge_cases.py</code>。</li>
+<li><code>GET /audits</code> 的 <code>from</code> 查询参数曾因缺少 alias 被忽略；已修正并补充单测。</li>
+<li>测试脚本层发现 Swagger 表单会跨执行保留查询参数；已改为每个用例重载页面，避免测试互相污染。</li>
+</ul></section>
+<section><h2>环境</h2><table>
+<tr><th style='width:210px'>服务地址</th><td>http://127.0.0.1:8031</td></tr>
+<tr><th style='width:210px'>浏览器</th><td>Chrome (Playwright channel) 158.0.8127.109</td></tr>
+<tr><th style='width:210px'>Playwright</th><td>1.66.0</td></tr>
+<tr><th style='width:210px'>视口</th><td>1440 x 1100（headless）</td></tr>
+<tr><th style='width:210px'>Python</th><td>3.14.3</td></tr>
+<tr><th style='width:210px'>操作系统</th><td>Windows-11-10.0.26300-SP0</td></tr>
+<tr><th style='width:210px'>数据库</th><td>SQLite 一次性库（e2e/run.db）</td></tr>
+<tr><th style='width:210px'>种子数据</th><td>自动写入验收夹具</td></tr>
+<tr><th style='width:210px'>开始时间</th><td>2026-12-13T14:00:29+08:00</td></tr>
+<tr><th style='width:210px'>结束时间</th><td>2026-12-13T14:04:36+08:00</td></tr>
+<tr><th style='width:210px'>耗时</th><td>247.1 s</td></tr>
+<tr><th style='width:210px'>服务端版本</th><td>1.0.0</td></tr>
+<tr><th style='width:210px'>Swagger 操作数</th><td>90</td></tr>
+<tr><th style='width:210px'>用例定义</th><td>e2e/cases.py</td></tr>
+</table></section>
+<section><h2>能力覆盖</h2><table>
+<tr><th>能力</th><th>用例</th><th>通过</th><th>失败</th><th>操作数</th></tr>
+<tr><td>认证与会话</td><td>3</td><td>3</td><td>0</td><td>11</td></tr>
+<tr><td>工具集市与详情</td><td>4</td><td>4</td><td>0</td><td>15</td></tr>
+<tr><td>收藏与评价</td><td>3</td><td>3</td><td>0</td><td>14</td></tr>
+<tr><td>我的空间与消息</td><td>2</td><td>2</td><td>0</td><td>11</td></tr>
+<tr><td>发布与版本</td><td>2</td><td>2</td><td>0</td><td>10</td></tr>
+<tr><td>审批</td><td>1</td><td>1</td><td>0</td><td>6</td></tr>
+<tr><td>下载与分发</td><td>1</td><td>1</td><td>0</td><td>5</td></tr>
+<tr><td>生命周期与移交</td><td>2</td><td>2</td><td>0</td><td>16</td></tr>
+<tr><td>组织与调岗</td><td>3</td><td>3</td><td>0</td><td>19</td></tr>
+<tr><td>角色与审计</td><td>2</td><td>2</td><td>0</td><td>14</td></tr>
+<tr><td>领域管理</td><td>1</td><td>1</td><td>0</td><td>9</td></tr>
+<tr><td>七类驾驶舱</td><td>3</td><td>3</td><td>0</td><td>13</td></tr>
+<tr><td>统计排行与元数据</td><td>1</td><td>1</td><td>0</td><td>7</td></tr>
+<tr><td>用量回传</td><td>1</td><td>1</td><td>0</td><td>5</td></tr>
+<tr><td>MCP 入口</td><td>1</td><td>1</td><td>0</td><td>4</td></tr>
+<tr><td>边界与负向</td><td>2</td><td>2</td><td>0</td><td>11</td></tr>
+</table></section>
+<section><h2>用例明细</h2><table>
+<tr><th>编号</th><th>能力</th><th>场景</th><th>预期</th><th>结果</th><th>操作</th><th>耗时</th></tr>
+<tr><td><a href='#AUTH-01'>AUTH-01</a></td><td>认证与会话</td><td>员工登录、会话与视角</td><td>登录返回 200，Cookie 生效，返回个人与部门视角</td><td><span class="badge pass">PASS</span></td><td>5</td><td>5.5 s</td></tr>
+<tr><td><a href='#AUTH-02'>AUTH-02</a></td><td>认证与会话</td><td>退出登录与未登录拒绝</td><td>退出 204，未登录访问 /me 返回 401</td><td><span class="badge pass">PASS</span></td><td>3</td><td>3.4 s</td></tr>
+<tr><td><a href='#AUTH-03'>AUTH-03</a></td><td>认证与会话</td><td>待分配人员禁止投稿</td><td>/me 显示 UNASSIGNED，建稿返回 403</td><td><span class="badge pass">PASS</span></td><td>3</td><td>3.4 s</td></tr>
+<tr><td><a href='#CAT-01'>CAT-01</a></td><td>工具集市与详情</td><td>集市列表、分面、排序与搜索</td><td>运营部可见 4 个工具，分面计数正确</td><td><span class="badge pass">PASS</span></td><td>4</td><td>3.8 s</td></tr>
+<tr><td><a href='#CAT-02'>CAT-02</a></td><td>工具集市与详情</td><td>工具详情、版本与评价样本</td><td>详情统计、受众、ETag 与版本一致</td><td><span class="badge pass">PASS</span></td><td>4</td><td>4.7 s</td></tr>
+<tr><td><a href='#CAT-03'>CAT-03</a></td><td>工具集市与详情</td><td>财务部隔离与深链 404</td><td>只看到全组织工具，受限工具无任何元数据泄露</td><td><span class="badge pass">PASS</span></td><td>4</td><td>5.0 s</td></tr>
+<tr><td><a href='#CAT-04'>CAT-04</a></td><td>工具集市与详情</td><td>外链型工具访问计数</td><td>返回 HTTPS 入口并记录访问</td><td><span class="badge pass">PASS</span></td><td>3</td><td>4.5 s</td></tr>
+<tr><td><a href='#INT-01'>INT-01</a></td><td>收藏与评价</td><td>收藏幂等与取消</td><td>重复收藏不反转，取消降到 1，再收藏恢复 2</td><td><span class="badge pass">PASS</span></td><td>5</td><td>4.6 s</td></tr>
+<tr><td><a href='#INT-02'>INT-02</a></td><td>收藏与评价</td><td>评价改星、降星与撤销</td><td>ONE 人一样本，5→4→3→撤销，均分随动</td><td><span class="badge pass">PASS</span></td><td>6</td><td>5.9 s</td></tr>
+<tr><td><a href='#INT-03'>INT-03</a></td><td>收藏与评价</td><td>作者自评/自藏禁止</td><td>两个动作均返回 403 SELF_ACTION_FORBIDDEN</td><td><span class="badge pass">PASS</span></td><td>3</td><td>3.7 s</td></tr>
+<tr><td><a href='#SPACE-01'>SPACE-01</a></td><td>我的空间与消息</td><td>我的发布、草稿、收藏、评价与积分</td><td>六类个人视图均可读且有数据</td><td><span class="badge pass">PASS</span></td><td>7</td><td>9.6 s</td></tr>
+<tr><td><a href='#SPACE-02'>SPACE-02</a></td><td>我的空间与消息</td><td>消息列表、单条已读与全部已读</td><td>未读数递减到 0</td><td><span class="badge pass">PASS</span></td><td>4</td><td>4.7 s</td></tr>
+<tr><td><a href='#PUB-01'>PUB-01</a></td><td>发布与版本</td><td>建稿、上传附件、保存完整草稿</td><td>201/200，附件 PASSED，版本修订 2</td><td><span class="badge pass">PASS</span></td><td>5</td><td>7.6 s</td></tr>
+<tr><td><a href='#PUB-02'>PUB-02</a></td><td>发布与版本</td><td>提交预览、正式提交与新版本草稿</td><td>预览可提交，提交进入 PENDING，版本可删</td><td><span class="badge pass">PASS</span></td><td>5</td><td>8.3 s</td></tr>
+<tr><td><a href='#APV-01'>APV-01</a></td><td>审批</td><td>审核队列、预览、通过与否决权限</td><td>独立审核人通过；无审核权负责人 403</td><td><span class="badge pass">PASS</span></td><td>6</td><td>6.7 s</td></tr>
+<tr><td><a href='#DWN-01'>DWN-01</a></td><td>下载与分发</td><td>下载授权、真实文件下载与摘要校验</td><td>点击下载文件，SHA-256/大小一致，计数 1</td><td><span class="badge pass">PASS</span></td><td>5</td><td>6.7 s</td></tr>
+<tr><td><a href='#LIF-01'>LIF-01</a></td><td>生命周期与移交</td><td>归档并退出集市</td><td>归档 200，普通读者 404，列表消失</td><td><span class="badge pass">PASS</span></td><td>6</td><td>5.8 s</td></tr>
+<tr><td><a href='#ORG-01'>ORG-01</a></td><td>组织与调岗</td><td>部门、成员、任职查询与主属建立</td><td>目录可读，待分配人员变为财务部在职</td><td><span class="badge pass">PASS</span></td><td>7</td><td>8.9 s</td></tr>
+<tr><td><a href='#ORG-02'>ORG-02</a></td><td>组织与调岗</td><td>部门创建、改名、移动、停用</td><td>路径更新为研发→运营，空节点可停用</td><td><span class="badge pass">PASS</span></td><td>6</td><td>11.1 s</td></tr>
+<tr><td><a href='#ROLE-01'>ROLE-01</a></td><td>角色与审计</td><td>角色改名影响预览与视角联动</td><td>改名后原任职范围/动作不变，显示名更新</td><td><span class="badge pass">PASS</span></td><td>6</td><td>7.2 s</td></tr>
+<tr><td><a href='#ROLE-02'>ROLE-02</a></td><td>角色与审计</td><td>角色复制/策略/停用、任职授予/收回、审计</td><td>全部 200/201，审计含改名与授权</td><td><span class="badge pass">PASS</span></td><td>8</td><td>13.5 s</td></tr>
+<tr><td><a href='#DOM-01'>DOM-01</a></td><td>领域管理</td><td>领域创建、改名、排序、迁移停用</td><td>迁移 0 个工具，目录 ETag 生效</td><td><span class="badge pass">PASS</span></td><td>9</td><td>12.8 s</td></tr>
+<tr><td><a href='#DASH-01'>DASH-01</a></td><td>七类驾驶舱</td><td>个人与创作者驾驶舱</td><td>有效使用 3 次，作品指标与退回待办</td><td><span class="badge pass">PASS</span></td><td>3</td><td>3.1 s</td></tr>
+<tr><td><a href='#DASH-02'>DASH-02</a></td><td>七类驾驶舱</td><td>部门、组织与运营驾驶舱</td><td>内部应用 5 次/覆盖率 0.6667，运营有审批任务</td><td><span class="badge pass">PASS</span></td><td>6</td><td>4.9 s</td></tr>
+<tr><td><a href='#DASH-03'>DASH-03</a></td><td>七类驾驶舱</td><td>平台与应用驾驶舱</td><td>平台指标正常，应用请求未接入</td><td><span class="badge pass">PASS</span></td><td>4</td><td>3.5 s</td></tr>
+<tr><td><a href='#STAT-01'>STAT-01</a></td><td>统计排行与元数据</td><td>统计口径、三类排行、积分规则与元数据</td><td>分子=数值，口碑 4.6，部门低样本隐藏</td><td><span class="badge pass">PASS</span></td><td>7</td><td>8.3 s</td></tr>
+<tr><td><a href='#ORG-03'>ORG-03</a></td><td>组织与调岗</td><td>调岗影响预览与执行</td><td>主属改为研发部，运营部任职保留</td><td><span class="badge pass">PASS</span></td><td>6</td><td>7.2 s</td></tr>
+<tr><td><a href='#LIF-02'>LIF-02</a></td><td>生命周期与移交</td><td>资产移交双确认与重新审批</td><td>双方确认后才审批，归属切到研发部</td><td><span class="badge pass">PASS</span></td><td>10</td><td>8.9 s</td></tr>
+<tr><td><a href='#EVT-01'>EVT-01</a></td><td>用量回传</td><td>用量回传去重、冲突与受众</td><td>201→200 duplicate→409→403</td><td><span class="badge pass">PASS</span></td><td>5</td><td>3.8 s</td></tr>
+<tr><td><a href='#MCP-01'>MCP-01</a></td><td>MCP 入口</td><td>MCP 初始化、工具列表与检索调用</td><td>协议版本正确，检索返回表格合并助手</td><td><span class="badge pass">PASS</span></td><td>4</td><td>3.4 s</td></tr>
+<tr><td><a href='#IDEM-01'>IDEM-01</a></td><td>边界与负向</td><td>幂等键重放与同键冲突</td><td>同键同内容复用，同键异内容 409</td><td><span class="badge pass">PASS</span></td><td>4</td><td>3.4 s</td></tr>
+<tr><td><a href='#NEG-01'>NEG-01</a></td><td>边界与负向</td><td>缺少幂等键、过期 ETag 与紧急下架</td><td>400/412/200，下架后 404</td><td><span class="badge pass">PASS</span></td><td>7</td><td>7.9 s</td></tr>
+</table></section>
+<section><h2>逐用例步骤与截图</h2>
+<details id='AUTH-01' >
+<summary>AUTH-01 · 员工登录、会话与视角 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 5.5 s</span></summary>
+<p class='muted'><b>预期：</b>登录返回 200，Cookie 生效，返回个人与部门视角</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>健康检查</td><td>GET</td><td><code>/api/v1/health</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>985 ms</td></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1059 ms</td></tr>
+<tr><td>读取当前会话</td><td>GET</td><td><code>/api/v1/auth/session</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1013 ms</td></tr>
+<tr><td>读取当前员工</td><td>GET</td><td><code>/api/v1/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1096 ms</td></tr>
+<tr><td>读取可用视角</td><td>GET</td><td><code>/api/v1/me/views</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1042 ms</td></tr>
+</table>
+<img src='screenshots\AUTH-01.png' alt='AUTH-01 截图' loading='lazy'>
+</details>
+<details id='AUTH-02' >
+<summary>AUTH-02 · 退出登录与未登录拒绝 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 3 次操作 · 3.4 s</span></summary>
+<p class='muted'><b>预期：</b>退出 204，未登录访问 /me 返回 401</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1001 ms</td></tr>
+<tr><td>退出登录</td><td>POST</td><td><code>/api/v1/auth/logout</code></td><td>204</td><td>204</td><td><span class="badge pass">PASS</span></td><td>1044 ms</td></tr>
+<tr><td>未登录访问 /me</td><td>GET</td><td><code>/api/v1/me</code></td><td>401</td><td>401</td><td><span class="badge pass">PASS</span></td><td>1046 ms</td></tr>
+</table>
+<img src='screenshots\AUTH-02.png' alt='AUTH-02 截图' loading='lazy'>
+</details>
+<details id='AUTH-03' >
+<summary>AUTH-03 · 待分配人员禁止投稿 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 3 次操作 · 3.4 s</span></summary>
+<p class='muted'><b>预期：</b>/me 显示 UNASSIGNED，建稿返回 403</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_new</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1016 ms</td></tr>
+<tr><td>待分配人员查看自己</td><td>GET</td><td><code>/api/v1/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>999 ms</td></tr>
+<tr><td>待分配人员尝试建稿</td><td>POST</td><td><code>/api/v1/tools</code></td><td>403</td><td>403</td><td><span class="badge pass">PASS</span></td><td>1113 ms</td></tr>
+</table>
+<img src='screenshots\AUTH-03.png' alt='AUTH-03 截图' loading='lazy'>
+</details>
+<details id='CAT-01' >
+<summary>CAT-01 · 集市列表、分面、排序与搜索 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 3.8 s</span></summary>
+<p class='muted'><b>预期：</b>运营部可见 4 个工具，分面计数正确</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1018 ms</td></tr>
+<tr><td>集市列表带分面</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1272 ms</td></tr>
+<tr><td>按下载排序</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>671 ms</td></tr>
+<tr><td>搜索“表格”</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>612 ms</td></tr>
+</table>
+<img src='screenshots\CAT-01.png' alt='CAT-01 截图' loading='lazy'>
+</details>
+<details id='CAT-02' >
+<summary>CAT-02 · 工具详情、版本与评价样本 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 4.7 s</span></summary>
+<p class='muted'><b>预期：</b>详情统计、受众、ETag 与版本一致</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1052 ms</td></tr>
+<tr><td>工具详情</td><td>GET</td><td><code>/api/v1/tools/t_sheet</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1047 ms</td></tr>
+<tr><td>已批准版本列表</td><td>GET</td><td><code>/api/v1/tools/t_sheet/versions</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1139 ms</td></tr>
+<tr><td>评价列表</td><td>GET</td><td><code>/api/v1/tools/t_sheet/reviews</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1174 ms</td></tr>
+</table>
+<img src='screenshots\CAT-02.png' alt='CAT-02 截图' loading='lazy'>
+</details>
+<details id='CAT-03' >
+<summary>CAT-03 · 财务部隔离与深链 404 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 5.0 s</span></summary>
+<p class='muted'><b>预期：</b>只看到全组织工具，受限工具无任何元数据泄露</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_wang</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1068 ms</td></tr>
+<tr><td>财务部查看集市</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1126 ms</td></tr>
+<tr><td>财务部访问受限工具深链</td><td>GET</td><td><code>/api/v1/tools/t_sheet</code></td><td>404</td><td>404</td><td><span class="badge pass">PASS</span></td><td>1947 ms</td></tr>
+<tr><td>财务部搜索受限工具</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>611 ms</td></tr>
+</table>
+<img src='screenshots\CAT-03.png' alt='CAT-03 截图' loading='lazy'>
+</details>
+<details id='CAT-04' >
+<summary>CAT-04 · 外链型工具访问计数 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 3 次操作 · 4.5 s</span></summary>
+<p class='muted'><b>预期：</b>返回 HTTPS 入口并记录访问</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1087 ms</td></tr>
+<tr><td>打开外链型工具</td><td>POST</td><td><code>/api/v1/tools/t_figma/link-opens</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1193 ms</td></tr>
+<tr><td>核对外链访问计数</td><td>GET</td><td><code>/api/v1/tools/t_figma</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1913 ms</td></tr>
+</table>
+<img src='screenshots\CAT-04.png' alt='CAT-04 截图' loading='lazy'>
+</details>
+<details id='INT-01' >
+<summary>INT-01 · 收藏幂等与取消 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 4.6 s</span></summary>
+<p class='muted'><b>预期：</b>重复收藏不反转，取消降到 1，再收藏恢复 2</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1090 ms</td></tr>
+<tr><td>收藏工具</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/favorite</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1078 ms</td></tr>
+<tr><td>重复收藏</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/favorite</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>510 ms</td></tr>
+<tr><td>取消收藏</td><td>DELETE</td><td><code>/api/v1/tools/t_sheet/favorite</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1151 ms</td></tr>
+<tr><td>恢复收藏</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/favorite</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>548 ms</td></tr>
+</table>
+<img src='screenshots\INT-01.png' alt='INT-01 截图' loading='lazy'>
+</details>
+<details id='INT-02' >
+<summary>INT-02 · 评价改星、降星与撤销 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 5.9 s</span></summary>
+<p class='muted'><b>预期：</b>ONE 人一样本，5→4→3→撤销，均分随动</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1035 ms</td></tr>
+<tr><td>读取我的评价</td><td>GET</td><td><code>/api/v1/tools/t_sheet/reviews</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1108 ms</td></tr>
+<tr><td>评价改为 4 星</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/reviews/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1253 ms</td></tr>
+<tr><td>评价降为 3 星</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/reviews/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>607 ms</td></tr>
+<tr><td>核对降星后的均分</td><td>GET</td><td><code>/api/v1/tools/t_sheet/reviews</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>534 ms</td></tr>
+<tr><td>撤销评价</td><td>DELETE</td><td><code>/api/v1/tools/t_sheet/reviews/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1056 ms</td></tr>
+</table>
+<img src='screenshots\INT-02.png' alt='INT-02 截图' loading='lazy'>
+</details>
+<details id='INT-03' >
+<summary>INT-03 · 作者自评/自藏禁止 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 3 次操作 · 3.7 s</span></summary>
+<p class='muted'><b>预期：</b>两个动作均返回 403 SELF_ACTION_FORBIDDEN</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1078 ms</td></tr>
+<tr><td>作者收藏自己的工具</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/favorite</code></td><td>403</td><td>403</td><td><span class="badge pass">PASS</span></td><td>1129 ms</td></tr>
+<tr><td>作者评价自己的工具</td><td>PUT</td><td><code>/api/v1/tools/t_sheet/reviews/me</code></td><td>403</td><td>403</td><td><span class="badge pass">PASS</span></td><td>1201 ms</td></tr>
+</table>
+<img src='screenshots\INT-03.png' alt='INT-03 截图' loading='lazy'>
+</details>
+<details id='SPACE-01' >
+<summary>SPACE-01 · 我的发布、草稿、收藏、评价与积分 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 7 次操作 · 9.6 s</span></summary>
+<p class='muted'><b>预期：</b>六类个人视图均可读且有数据</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1126 ms</td></tr>
+<tr><td>我的发布</td><td>GET</td><td><code>/api/v1/me/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1122 ms</td></tr>
+<tr><td>草稿箱</td><td>GET</td><td><code>/api/v1/me/drafts</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1927 ms</td></tr>
+<tr><td>我的收藏</td><td>GET</td><td><code>/api/v1/me/favorites</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1120 ms</td></tr>
+<tr><td>我的评价</td><td>GET</td><td><code>/api/v1/me/reviews</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1334 ms</td></tr>
+<tr><td>最近使用</td><td>GET</td><td><code>/api/v1/me/recent-tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1324 ms</td></tr>
+<tr><td>我的积分账本</td><td>GET</td><td><code>/api/v1/me/contributions</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1364 ms</td></tr>
+</table>
+<img src='screenshots\SPACE-01.png' alt='SPACE-01 截图' loading='lazy'>
+</details>
+<details id='SPACE-02' >
+<summary>SPACE-02 · 消息列表、单条已读与全部已读 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 4.7 s</span></summary>
+<p class='muted'><b>预期：</b>未读数递减到 0</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1090 ms</td></tr>
+<tr><td>消息列表</td><td>GET</td><td><code>/api/v1/me/notifications</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1108 ms</td></tr>
+<tr><td>单条标记已读</td><td>PUT</td><td><code>/api/v1/me/notifications/n_seed_t_sheet_p_zhou/read</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1062 ms</td></tr>
+<tr><td>全部标记已读</td><td>POST</td><td><code>/api/v1/me/notifications/read-all</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1173 ms</td></tr>
+</table>
+<img src='screenshots\SPACE-02.png' alt='SPACE-02 截图' loading='lazy'>
+</details>
+<details id='PUB-01' >
+<summary>PUB-01 · 建稿、上传附件、保存完整草稿 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 7.6 s</span></summary>
+<p class='muted'><b>预期：</b>201/200，附件 PASSED，版本修订 2</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1124 ms</td></tr>
+<tr><td>创建工具草稿</td><td>POST</td><td><code>/api/v1/tools</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1155 ms</td></tr>
+<tr><td>上传附件</td><td>POST</td><td><code>/api/v1/artifacts</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>2061 ms</td></tr>
+<tr><td>查询附件检查结果</td><td>GET</td><td><code>/api/v1/artifacts/art_257dab9988a1</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1416 ms</td></tr>
+<tr><td>保存完整草稿</td><td>PATCH</td><td><code>/api/v1/versions/v_e843c290cd70</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1599 ms</td></tr>
+</table>
+<img src='screenshots\PUB-01.png' alt='PUB-01 截图' loading='lazy'>
+</details>
+<details id='PUB-02' >
+<summary>PUB-02 · 提交预览、正式提交与新版本草稿 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 8.3 s</span></summary>
+<p class='muted'><b>预期：</b>预览可提交，提交进入 PENDING，版本可删</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>提交前预览</td><td>POST</td><td><code>/api/v1/versions/v_e843c290cd70/submit-preview</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1061 ms</td></tr>
+<tr><td>正式提交审核</td><td>POST</td><td><code>/api/v1/versions/v_e843c290cd70/submit</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1297 ms</td></tr>
+<tr><td>创建新版本草稿</td><td>POST</td><td><code>/api/v1/tools/t_7a467a18557c/versions</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1996 ms</td></tr>
+<tr><td>读取新版本草稿</td><td>GET</td><td><code>/api/v1/versions/v_0fbcc57fcf15</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2249 ms</td></tr>
+<tr><td>删除新版本草稿</td><td>DELETE</td><td><code>/api/v1/versions/v_0fbcc57fcf15</code></td><td>204</td><td>204</td><td><span class="badge pass">PASS</span></td><td>1396 ms</td></tr>
+</table>
+<img src='screenshots\PUB-02.png' alt='PUB-02 截图' loading='lazy'>
+</details>
+<details id='APV-01' >
+<summary>APV-01 · 审核队列、预览、通过与否决权限 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 6.7 s</span></summary>
+<p class='muted'><b>预期：</b>独立审核人通过；无审核权负责人 403</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_chen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1112 ms</td></tr>
+<tr><td>审核人待办</td><td>GET</td><td><code>/api/v1/approvals</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1066 ms</td></tr>
+<tr><td>审核预览</td><td>GET</td><td><code>/api/v1/approvals/ap_0b47bb29fc74</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1923 ms</td></tr>
+<tr><td>审核通过并上架</td><td>POST</td><td><code>/api/v1/approvals/ap_0b47bb29fc74/decision</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1217 ms</td></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>546 ms</td></tr>
+<tr><td>无审核权的负责人尝试审批</td><td>POST</td><td><code>/api/v1/approvals/ap_19/decision</code></td><td>403</td><td>403</td><td><span class="badge pass">PASS</span></td><td>601 ms</td></tr>
+</table>
+<img src='screenshots\APV-01.png' alt='APV-01 截图' loading='lazy'>
+</details>
+<details id='DWN-01' >
+<summary>DWN-01 · 下载授权、真实文件下载与摘要校验 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 6.7 s</span></summary>
+<p class='muted'><b>预期：</b>点击下载文件，SHA-256/大小一致，计数 1</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_liang</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1059 ms</td></tr>
+<tr><td>新工具详情</td><td>GET</td><td><code>/api/v1/tools/t_7a467a18557c</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1110 ms</td></tr>
+<tr><td>申请下载引用</td><td>POST</td><td><code>/api/v1/tools/t_7a467a18557c/downloads</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1150 ms</td></tr>
+<tr><td>点击下载文件内容</td><td>GET</td><td><code>/api/v1/downloads/dl_7bfcb8561230/content</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2660 ms</td></tr>
+<tr><td>核对下载计数</td><td>GET</td><td><code>/api/v1/tools/t_7a467a18557c</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>471 ms</td></tr>
+</table>
+<img src='screenshots\DWN-01.png' alt='DWN-01 截图' loading='lazy'>
+</details>
+<details id='LIF-01' >
+<summary>LIF-01 · 归档并退出集市 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 5.8 s</span></summary>
+<p class='muted'><b>预期：</b>归档 200，普通读者 404，列表消失</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1084 ms</td></tr>
+<tr><td>归档前读取工具</td><td>GET</td><td><code>/api/v1/tools/t_7a467a18557c</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1102 ms</td></tr>
+<tr><td>归档工具</td><td>POST</td><td><code>/api/v1/tools/t_7a467a18557c/archive</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1178 ms</td></tr>
+<tr><td>登录 p_liang</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>547 ms</td></tr>
+<tr><td>归档后普通读者不可见</td><td>GET</td><td><code>/api/v1/tools/t_7a467a18557c</code></td><td>404</td><td>404</td><td><span class="badge pass">PASS</span></td><td>480 ms</td></tr>
+<tr><td>归档后集市列表</td><td>GET</td><td><code>/api/v1/tools</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1108 ms</td></tr>
+</table>
+<img src='screenshots\LIF-01.png' alt='LIF-01 截图' loading='lazy'>
+</details>
+<details id='ORG-01' >
+<summary>ORG-01 · 部门、成员、任职查询与主属建立 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 7 次操作 · 8.9 s</span></summary>
+<p class='muted'><b>预期：</b>目录可读，待分配人员变为财务部在职</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1061 ms</td></tr>
+<tr><td>部门目录</td><td>GET</td><td><code>/api/v1/departments</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1080 ms</td></tr>
+<tr><td>研发部成员</td><td>GET</td><td><code>/api/v1/departments/dep_dev/members</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1201 ms</td></tr>
+<tr><td>任职列表</td><td>GET</td><td><code>/api/v1/assignments</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2118 ms</td></tr>
+<tr><td>为待分配人员建立主属</td><td>POST</td><td><code>/api/v1/memberships</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1361 ms</td></tr>
+<tr><td>登录 p_new</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>581 ms</td></tr>
+<tr><td>新成员读取自己</td><td>GET</td><td><code>/api/v1/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1291 ms</td></tr>
+</table>
+<img src='screenshots\ORG-01.png' alt='ORG-01 截图' loading='lazy'>
+</details>
+<details id='ORG-02' >
+<summary>ORG-02 · 部门创建、改名、移动、停用 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 11.1 s</span></summary>
+<p class='muted'><b>预期：</b>路径更新为研发→运营，空节点可停用</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1071 ms</td></tr>
+<tr><td>创建部门</td><td>POST</td><td><code>/api/v1/departments</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1203 ms</td></tr>
+<tr><td>部门改名</td><td>PATCH</td><td><code>/api/v1/departments/dep_23d4a918eafe</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2039 ms</td></tr>
+<tr><td>移动影响预览</td><td>POST</td><td><code>/api/v1/departments/dep_23d4a918eafe/move-preview</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2060 ms</td></tr>
+<tr><td>执行部门移动</td><td>POST</td><td><code>/api/v1/departments/dep_23d4a918eafe/move</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2101 ms</td></tr>
+<tr><td>停用空部门</td><td>POST</td><td><code>/api/v1/departments/dep_23d4a918eafe/deactivate</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2320 ms</td></tr>
+</table>
+<img src='screenshots\ORG-02.png' alt='ORG-02 截图' loading='lazy'>
+</details>
+<details id='ROLE-01' >
+<summary>ROLE-01 · 角色改名影响预览与视角联动 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 7.2 s</span></summary>
+<p class='muted'><b>预期：</b>改名后原任职范围/动作不变，显示名更新</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1204 ms</td></tr>
+<tr><td>角色目录</td><td>GET</td><td><code>/api/v1/roles</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1102 ms</td></tr>
+<tr><td>改名前影响预览</td><td>GET</td><td><code>/api/v1/roles/r_lead/rename-impact</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1404 ms</td></tr>
+<tr><td>修改角色显示名</td><td>PATCH</td><td><code>/api/v1/roles/r_lead/display-name</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1490 ms</td></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>580 ms</td></tr>
+<tr><td>改名后读取视角</td><td>GET</td><td><code>/api/v1/me/views</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1173 ms</td></tr>
+</table>
+<img src='screenshots\ROLE-01.png' alt='ROLE-01 截图' loading='lazy'>
+</details>
+<details id='ROLE-02' >
+<summary>ROLE-02 · 角色复制/策略/停用、任职授予/收回、审计 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 8 次操作 · 13.5 s</span></summary>
+<p class='muted'><b>预期：</b>全部 200/201，审计含改名与授权</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1076 ms</td></tr>
+<tr><td>创建角色</td><td>POST</td><td><code>/api/v1/roles</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1131 ms</td></tr>
+<tr><td>复制角色</td><td>POST</td><td><code>/api/v1/roles/r_lead/clone</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>2104 ms</td></tr>
+<tr><td>调整角色策略</td><td>PUT</td><td><code>/api/v1/roles/r_7b18d4cf7e6f/policy</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2030 ms</td></tr>
+<tr><td>停用无成员角色</td><td>POST</td><td><code>/api/v1/roles/r_7b18d4cf7e6f/disable</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1978 ms</td></tr>
+<tr><td>授予任职</td><td>POST</td><td><code>/api/v1/assignments</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1392 ms</td></tr>
+<tr><td>收回任职</td><td>POST</td><td><code>/api/v1/assignments/a_18d6ab43f581/revoke</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2215 ms</td></tr>
+<tr><td>变动记录</td><td>GET</td><td><code>/api/v1/audits</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1344 ms</td></tr>
+</table>
+<img src='screenshots\ROLE-02.png' alt='ROLE-02 截图' loading='lazy'>
+</details>
+<details id='DOM-01' >
+<summary>DOM-01 · 领域创建、改名、排序、迁移停用 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 9 次操作 · 12.8 s</span></summary>
+<p class='muted'><b>预期：</b>迁移 0 个工具，目录 ETag 生效</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1059 ms</td></tr>
+<tr><td>领域目录</td><td>GET</td><td><code>/api/v1/domains</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1164 ms</td></tr>
+<tr><td>创建领域</td><td>POST</td><td><code>/api/v1/domains</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1170 ms</td></tr>
+<tr><td>领域改名</td><td>PATCH</td><td><code>/api/v1/domains/domain_438e6eec57cf</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2099 ms</td></tr>
+<tr><td>读取目录 ETag</td><td>GET</td><td><code>/api/v1/domains</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>485 ms</td></tr>
+<tr><td>原子保存领域顺序</td><td>PUT</td><td><code>/api/v1/domains/order</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2258 ms</td></tr>
+<tr><td>迁移影响预览</td><td>POST</td><td><code>/api/v1/domains/domain_438e6eec57cf/migration-preview</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1453 ms</td></tr>
+<tr><td>迁移并停用领域</td><td>POST</td><td><code>/api/v1/domains/domain_438e6eec57cf/migrate-and-delete</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2299 ms</td></tr>
+<tr><td>核对领域已停用</td><td>GET</td><td><code>/api/v1/domains</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>525 ms</td></tr>
+</table>
+<img src='screenshots\DOM-01.png' alt='DOM-01 截图' loading='lazy'>
+</details>
+<details id='DASH-01' >
+<summary>DASH-01 · 个人与创作者驾驶舱 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 3 次操作 · 3.1 s</span></summary>
+<p class='muted'><b>预期：</b>有效使用 3 次，作品指标与退回待办</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1039 ms</td></tr>
+<tr><td>个人驾驶舱</td><td>GET</td><td><code>/api/v1/dashboards/personal</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1154 ms</td></tr>
+<tr><td>创作者驾驶舱</td><td>GET</td><td><code>/api/v1/dashboards/creator</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>591 ms</td></tr>
+</table>
+<img src='screenshots\DASH-01.png' alt='DASH-01 截图' loading='lazy'>
+</details>
+<details id='DASH-02' >
+<summary>DASH-02 · 部门、组织与运营驾驶舱 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 4.9 s</span></summary>
+<p class='muted'><b>预期：</b>内部应用 5 次/覆盖率 0.6667，运营有审批任务</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1098 ms</td></tr>
+<tr><td>部门驾驶舱·内部应用</td><td>GET</td><td><code>/api/v1/dashboards/department</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1202 ms</td></tr>
+<tr><td>部门驾驶舱·对外贡献</td><td>GET</td><td><code>/api/v1/dashboards/department</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>595 ms</td></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>532 ms</td></tr>
+<tr><td>组织总览</td><td>GET</td><td><code>/api/v1/dashboards/organization</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>661 ms</td></tr>
+<tr><td>部门运营工作台</td><td>GET</td><td><code>/api/v1/dashboards/operations</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>604 ms</td></tr>
+</table>
+<img src='screenshots\DASH-02.png' alt='DASH-02 截图' loading='lazy'>
+</details>
+<details id='DASH-03' >
+<summary>DASH-03 · 平台与应用驾驶舱 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 3.5 s</span></summary>
+<p class='muted'><b>预期：</b>平台指标正常，应用请求未接入</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhao</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1089 ms</td></tr>
+<tr><td>平台运营工作台</td><td>GET</td><td><code>/api/v1/dashboards/platform</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1081 ms</td></tr>
+<tr><td>登录 p_he</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>549 ms</td></tr>
+<tr><td>应用工作台</td><td>GET</td><td><code>/api/v1/dashboards/application</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>560 ms</td></tr>
+</table>
+<img src='screenshots\DASH-03.png' alt='DASH-03 截图' loading='lazy'>
+</details>
+<details id='STAT-01' >
+<summary>STAT-01 · 统计口径、三类排行、积分规则与元数据 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 7 次操作 · 8.3 s</span></summary>
+<p class='muted'><b>预期：</b>分子=数值，口碑 4.6，部门低样本隐藏</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1051 ms</td></tr>
+<tr><td>指标口径与分组</td><td>GET</td><td><code>/api/v1/statistics</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1207 ms</td></tr>
+<tr><td>工具口碑榜</td><td>GET</td><td><code>/api/v1/rankings</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2045 ms</td></tr>
+<tr><td>个人贡献榜</td><td>GET</td><td><code>/api/v1/rankings</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>740 ms</td></tr>
+<tr><td>部门应用榜与低样本隐藏</td><td>GET</td><td><code>/api/v1/rankings</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>714 ms</td></tr>
+<tr><td>积分规则</td><td>GET</td><td><code>/api/v1/score-rules/v1</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1060 ms</td></tr>
+<tr><td>前端约束元数据</td><td>GET</td><td><code>/api/v1/meta</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1226 ms</td></tr>
+</table>
+<img src='screenshots\STAT-01.png' alt='STAT-01 截图' loading='lazy'>
+</details>
+<details id='ORG-03' >
+<summary>ORG-03 · 调岗影响预览与执行 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 6 次操作 · 7.2 s</span></summary>
+<p class='muted'><b>预期：</b>主属改为研发部，运营部任职保留</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1087 ms</td></tr>
+<tr><td>调岗影响预览</td><td>POST</td><td><code>/api/v1/memberships/m_p_zhou/transfer-preview</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1165 ms</td></tr>
+<tr><td>执行调岗</td><td>POST</td><td><code>/api/v1/memberships/m_p_zhou/transfer</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>2096 ms</td></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>557 ms</td></tr>
+<tr><td>调岗后读取主属</td><td>GET</td><td><code>/api/v1/me</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1001 ms</td></tr>
+<tr><td>调岗后保留运营部任职</td><td>GET</td><td><code>/api/v1/me/views</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1000 ms</td></tr>
+</table>
+<img src='screenshots\ORG-03.png' alt='ORG-03 截图' loading='lazy'>
+</details>
+<details id='LIF-02' >
+<summary>LIF-02 · 资产移交双确认与重新审批 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 10 次操作 · 8.9 s</span></summary>
+<p class='muted'><b>预期：</b>双方确认后才审批，归属切到研发部</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1077 ms</td></tr>
+<tr><td>发起资产移交</td><td>POST</td><td><code>/api/v1/tools/t_pdf/transfers</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1211 ms</td></tr>
+<tr><td>登录 p_sun</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>516 ms</td></tr>
+<tr><td>交出方确认</td><td>POST</td><td><code>/api/v1/transfers/tr_99b5b9a11748/confirm</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1113 ms</td></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>515 ms</td></tr>
+<tr><td>接收方确认</td><td>POST</td><td><code>/api/v1/transfers/tr_99b5b9a11748/confirm</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>524 ms</td></tr>
+<tr><td>登录 p_chen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>556 ms</td></tr>
+<tr><td>新范围审批生效</td><td>POST</td><td><code>/api/v1/approvals/ap_0a799adb578d/decision</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1445 ms</td></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>563 ms</td></tr>
+<tr><td>移交后的归属</td><td>GET</td><td><code>/api/v1/tools/t_pdf</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1131 ms</td></tr>
+</table>
+<img src='screenshots\LIF-02.png' alt='LIF-02 截图' loading='lazy'>
+</details>
+<details id='EVT-01' >
+<summary>EVT-01 · 用量回传去重、冲突与受众 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 5 次操作 · 3.8 s</span></summary>
+<p class='muted'><b>预期：</b>201→200 duplicate→409→403</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>退出登录</td><td>POST</td><td><code>/api/v1/auth/logout</code></td><td>204</td><td>204</td><td><span class="badge pass">PASS</span></td><td>982 ms</td></tr>
+<tr><td>回传有效使用</td><td>POST</td><td><code>/api/v1/usage-events</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1120 ms</td></tr>
+<tr><td>重复回传同一事件</td><td>POST</td><td><code>/api/v1/usage-events</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>497 ms</td></tr>
+<tr><td>同 event_id 不同内容</td><td>POST</td><td><code>/api/v1/usage-events</code></td><td>409</td><td>409</td><td><span class="badge pass">PASS</span></td><td>482 ms</td></tr>
+<tr><td>未授权部门回传使用</td><td>POST</td><td><code>/api/v1/usage-events</code></td><td>403</td><td>403</td><td><span class="badge pass">PASS</span></td><td>436 ms</td></tr>
+</table>
+<img src='screenshots\EVT-01.png' alt='EVT-01 截图' loading='lazy'>
+</details>
+<details id='MCP-01' >
+<summary>MCP-01 · MCP 初始化、工具列表与检索调用 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 3.4 s</span></summary>
+<p class='muted'><b>预期：</b>协议版本正确，检索返回表格合并助手</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_zhou</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1044 ms</td></tr>
+<tr><td>MCP initialize</td><td>POST</td><td><code>/mcp</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1115 ms</td></tr>
+<tr><td>MCP tools/list</td><td>POST</td><td><code>/mcp</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>533 ms</td></tr>
+<tr><td>MCP tools/call</td><td>POST</td><td><code>/mcp</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>486 ms</td></tr>
+</table>
+<img src='screenshots\MCP-01.png' alt='MCP-01 截图' loading='lazy'>
+</details>
+<details id='IDEM-01' >
+<summary>IDEM-01 · 幂等键重放与同键冲突 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 4 次操作 · 3.4 s</span></summary>
+<p class='muted'><b>预期：</b>同键同内容复用，同键异内容 409</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1115 ms</td></tr>
+<tr><td>首次写入</td><td>POST</td><td><code>/api/v1/tools</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>1120 ms</td></tr>
+<tr><td>同键重放</td><td>POST</td><td><code>/api/v1/tools</code></td><td>201</td><td>201</td><td><span class="badge pass">PASS</span></td><td>480 ms</td></tr>
+<tr><td>同键不同内容</td><td>POST</td><td><code>/api/v1/tools</code></td><td>409</td><td>409</td><td><span class="badge pass">PASS</span></td><td>485 ms</td></tr>
+</table>
+<img src='screenshots\IDEM-01.png' alt='IDEM-01 截图' loading='lazy'>
+</details>
+<details id='NEG-01' >
+<summary>NEG-01 · 缺少幂等键、过期 ETag 与紧急下架 &nbsp;<span class="badge pass">PASS</span><span class='muted'> · 7 次操作 · 7.9 s</span></summary>
+<p class='muted'><b>预期：</b>400/412/200，下架后 404</p>
+<table><tr><th>步骤</th><th>方法</th><th>路径</th><th>期望</th><th>实际</th><th>结果</th><th>耗时</th></tr>
+<tr><td>登录 p_lin</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1049 ms</td></tr>
+<tr><td>缺少幂等键</td><td>POST</td><td><code>/api/v1/tools</code></td><td>400</td><td>400</td><td><span class="badge pass">PASS</span></td><td>1117 ms</td></tr>
+<tr><td>过期 If-Match</td><td>PATCH</td><td><code>/api/v1/versions/v_draft</code></td><td>412</td><td>412</td><td><span class="badge pass">PASS</span></td><td>2039 ms</td></tr>
+<tr><td>登录 p_shen</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>517 ms</td></tr>
+<tr><td>紧急下架工具</td><td>POST</td><td><code>/api/v1/tools/t_excel/suspend</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>1226 ms</td></tr>
+<tr><td>登录 p_sun</td><td>POST</td><td><code>/api/v1/auth/dev-login</code></td><td>200</td><td>200</td><td><span class="badge pass">PASS</span></td><td>562 ms</td></tr>
+<tr><td>下架后员工不可见</td><td>GET</td><td><code>/api/v1/tools/t_excel</code></td><td>404</td><td>404</td><td><span class="badge pass">PASS</span></td><td>1089 ms</td></tr>
+</table>
+<img src='screenshots\NEG-01.png' alt='NEG-01 截图' loading='lazy'>
+</details>
+</section>
+<section><h2>未点击的 Swagger 操作</h2>
+<p class='muted'>以下操作未在本次浏览器用例中直接点击（多为同一能力的参数变体）：</p><ul>
+<li><code>GET /api/v1/applications</code></li>
+<li><code>GET /api/v1/applications/{app_id}</code></li>
+<li><code>GET /api/v1/applications/{app_id}/grants</code></li>
+<li><code>GET /api/v1/applications/{app_id}/requests</code></li>
+<li><code>GET /api/v1/applications/{app_id}/tools</code></li>
+<li><code>GET /api/v1/applications/{app_id}/tools/{tool_id}</code></li>
+<li><code>GET /api/v1/applications/{app_id}/tools/{tool_id}/versions</code></li>
+<li><code>POST /api/v1/applications</code></li>
+<li><code>POST /api/v1/applications/{app_id}/grants</code></li>
+<li><code>POST /api/v1/applications/{app_id}/pause</code></li>
+<li><code>POST /api/v1/applications/{app_id}/resume</code></li>
+<li><code>POST /api/v1/applications/{app_id}/rotate-key</code></li>
+<li><code>POST /api/v1/applications/{app_id}/tools/{tool_id}/downloads</code></li>
+<li><code>POST /api/v1/grants/{grant_id}/revoke</code></li>
+</ul>
+</section>
+<section><h2>控制台与网络</h2><div class='grid2'><div>
+<h3>非预期控制台错误（0）</h3>
+<p class='muted'>无</p>
+</div><div>
+<h3>预期内 HTTP 4xx 资源提示（13）</h3>
+<details><summary>负向用例故意触发的 401/403/404/409/412</summary><div class='error'>http://127.0.0.1:8031/api/v1/me :: Failed to load resource: the server responded with a status of 401 (Unauthorized)
+http://127.0.0.1:8031/api/v1/tools :: Failed to load resource: the server responded with a status of 403 (Forbidden)
+http://127.0.0.1:8031/api/v1/tools/t_sheet :: Failed to load resource: the server responded with a status of 404 (Not Found)
+http://127.0.0.1:8031/api/v1/tools/t_sheet/favorite :: Failed to load resource: the server responded with a status of 403 (Forbidden)
+http://127.0.0.1:8031/api/v1/tools/t_sheet/reviews/me :: Failed to load resource: the server responded with a status of 403 (Forbidden)
+http://127.0.0.1:8031/api/v1/approvals/ap_19/decision :: Failed to load resource: the server responded with a status of 403 (Forbidden)
+http://127.0.0.1:8031/api/v1/tools/t_7a467a18557c :: Failed to load resource: the server responded with a status of 404 (Not Found)
+http://127.0.0.1:8031/api/v1/usage-events :: Failed to load resource: the server responded with a status of 409 (Conflict)
+http://127.0.0.1:8031/api/v1/usage-events :: Failed to load resource: the server responded with a status of 403 (Forbidden)
+http://127.0.0.1:8031/api/v1/tools :: Failed to load resource: the server responded with a status of 409 (Conflict)
+http://127.0.0.1:8031/api/v1/tools :: Failed to load resource: the server responded with a status of 400 (Bad Request)
+http://127.0.0.1:8031/api/v1/versions/v_draft :: Failed to load resource: the server responded with a status of 412 (Precondition Failed)
+http://127.0.0.1:8031/api/v1/tools/t_excel :: Failed to load resource: the server responded with a status of 404 (Not Found)</div></details>
+</div></div>
+<p class='muted'>页面脚本错误：0；请求失败：0</p>
+</section>
+<section><h2>证据与限制</h2><ul>
+<li>所有步骤均通过 Swagger UI 的 “Try it out → 填表 → Execute” 真实点击触发，响应为浏览器实际 HTTP 响应。</li>
+<li>写操作所需的 <code>Idempotency-Key</code>、<code>X-Assignment-Id</code>、<code>If-Match</code> 由 Playwright 在浏览器请求层注入，模拟前端请求层。</li>
+<li>前端 Vue 应用目前仍是本机 Demo，尚未接 HTTP；浏览器验收以 Swagger UI 作为后端真实可交互界面。</li>
+<li>下载用例点击 Swagger 的 “Download file” 链接，并对落盘文件与接口返回的 SHA-256/大小做校验。</li>
+<li>服务端使用一次性 SQLite 数据库与夹具数据；每轮运行前自动清空，结果可重复。</li>
+</ul></section>
+</main><footer>Easy Hub backend E2E · 报告与截图位于 backend/e2e/report/</footer>
+</body></html>
