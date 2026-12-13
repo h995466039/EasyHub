@@ -10,7 +10,7 @@
 - 数据：基础演示夹具（10 个工具、10 位演示员工）；压测用的 400 人/1000 工具已清理
 - 限制：**HTTP + 页面演示登录仅为测试环境**；访问码由部署管理员设置，不在仓库中；生产必须 HTTPS + 公司 SSO，并关闭 `EASYHUB_DEV_MODE` / `VITE_ALLOW_DEV_LOGIN`
 
-部署细节见 [backend/deploy/linux.md](./backend/deploy/linux.md)。当前 API 模式已接：集市、详情、收藏、评价、下载、我的发布/收藏/评价、通知已读；驾驶舱/排行榜/审核/发布表单仍待接。
+部署细节见 [backend/deploy/linux.md](./backend/deploy/linux.md)。**公司内正式部署前必须阅读 [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md)**：里面列了 SSO、真实数据、前端未接页面、对象存储/限流等必须修改项。当前 API 模式已接：集市、详情、收藏、评价、下载、我的发布/收藏/评价、通知已读；驾驶舱/排行榜/审核/发布表单仍待接。
 
 ## 后端服务（本地试点）
 

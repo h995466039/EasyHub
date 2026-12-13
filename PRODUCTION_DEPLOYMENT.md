@@ -1,4 +1,4 @@
-﻿# Easy Hub 生产部署说明（供公司内 AI / 运维执行）
+# Easy Hub 生产部署说明（供公司内 AI / 运维执行）
 
 > 适用版本：本仓库当前后端 + Vue 前端。
 > 当前公网 `http://47.100.94.128/easyhub/` 是**测试/演示环境**（HTTP + 页面演示登录 + 共享访问码），不是本文的生产标准。生产必须使用 HTTPS、公司 SSO、真实组织数据，并关闭所有演示入口。
@@ -19,6 +19,84 @@
 - [ ] 生产验收清单（§12）全部通过。
 
 > **给 AI 的硬规则**：涉及 `DROP DATABASE`、删用户、清附件、回滚迁移前，必须先备份并让人类确认；不要把数据库密码、SSO secret、证书私钥写进代码、日志或 issue；每一步执行后检查退出码和健康接口，失败就停，不要“猜着继续”。
+
+---
+
+## 0.1 一页版：公司部署前必须修改 / 确认什么
+
+### A. 当前代码能力矩阵（先让业务/技术负责人确认）
+
+| 能力 | 当前仓库状态 | 生产要求 | 不改能否上线 |
+|---|---|---|---|
+| 公司 SSO | **未实现**，只有 `/auth/dev-login` 演示登录 | 接 OIDC/CAS/统一网关头，映射员工，禁用 dev 登录 | **不能** |
+| 页面登录 | 演示账号 + 共享访问码 | 替换为公司 SSO；删除访问码 | **不能** |
+| 工具集市/详情/收藏/评价/下载/我的空间/通知 | 前端 API 模式已接 | 保留，接真实数据 | 可以 |
+| 驾驶舱/排行榜 | 后端有接口，前端 API 模式**未接** | 需要前端补页面，或确认暂不上线 | 视范围 |
+| 审核中心/系统管理/发布表单 | 前端仍是演示逻辑，API 模式隐藏 | 生产要发布/审批就必须补 | 视范围 |
+| 组织/人员/角色数据 | 只有演示 `seed_all` | 从 HR/组织系统导入，禁止 demo seed | **不能** |
+| 文件存储 | 本地磁盘 `EASYHUB_STORAGE_DIR` | 持久卷/对象存储 + 病毒扫描 | 视合规 |
+| 限流 | 每 worker 进程内 | 网关或 Redis 全局限流 | 视规模 |
+| 通知/统计投影 | 同步写，无 outbox | 高可靠需要 outbox/后台消费者 | 视 SLA |
+| MySQL TLS | `database.py` 未内置 TLS 参数 | 内网私有链路或补 PyMySQL SSL | 视网络 |
+| 可观测性 | 请求日志 + `/ready` | 接公司监控/日志平台 | 视运维 |
+| 自动化测试 | 65 pytest / 21 前端 / Playwright 32 | 生产验收需另跑 §12 | 不能替代验收 |
+
+> 结论：**当前代码是“可演示 + 可继续开发”的状态，不是开箱即用的生产 SSO 版本。** 公司 AI 如果只能做部署、不能改代码，最多部署为内网演示，不能对外生产。
+
+### B. 必须修改的代码文件（按优先级）
+
+| 优先级 | 文件/位置 | 当前 | 生产必须改成 | 验收 |
+|---|---|---|---|---|
+| P0 | `backend/app/routers/auth.py` | `/auth/dev-login` 演示登录 | 增加 `/auth/sso/login`、`/auth/sso/callback`；生产禁用 dev 登录 | 未登录 401/跳 SSO；SSO 用户可进 |
+| P0 | `backend/app/config.py` | `dev_mode`、`demo_login_code` | 增加 SSO issuer/client/secret/redirect；生产校验禁止 dev | `Settings.validate()` 通过且 dev 不可用 |
+| P0 | `backend/app/security.py`、`deps.py` | Cookie 会话只由 dev 登录创建 | SSO 回调复用 `create_session`；或可信网关头解析 | 会话、登出、停用用户拒绝 |
+| P0 | `src/ApiLogin.vue` | 演示账号 + 访问码 | 改为“公司 SSO 登录”按钮/跳转 | 生产 bundle 无演示账号 |
+| P0 | `src/api/client.ts` | `VITE_ALLOW_DEV_LOGIN` 可开 dev | 生产 `VITE_ALLOW_DEV_LOGIN=false`，SSO 由后端跳转 | 页面无匿名入口 |
+| P1 | `backend/app/database.py` | MySQL 连接无 TLS 参数 | 若 DB 跨网/云，增加 PyMySQL `ssl` 配置 | TLS 连接验证 |
+| P1 | `backend/app/limits.py` | 进程内限流 | 网关限流或 Redis 全局限流 | 多 worker 下限流一致 |
+| P1 | `backend/app/routers/downloads.py` + storage | 本地文件 | 对象存储/扫描适配器 | 下载审计 + 扫描状态 |
+| P1 | `backend/app/services/notify.py` | 同步通知 | outbox + 可重试消费者 | 失败可重试、不丢通知 |
+| P2 | `src/Dashboard.vue` 等 | 驾驶舱/榜单/管理仍是 demo | 接 `/dashboards`、`/rankings`、`/org` 等 | 真实数据 |
+| P2 | `backend/app/routers/mcp.py` | 浏览器会话鉴权 | 应用密钥/委托用户 | 生产 MCP 鉴权 |
+
+> 只做 P0 也可以先上线“集市 + 详情 + 我的空间”，但必须把驾驶舱/审核/发布从导航隐藏，并让业务书面确认范围。当前 API 模式已隐藏这些页面。
+
+### C. 必须修改的配置（测试 → 生产）
+
+| 变量 | 测试环境常见值 | 生产必须 |
+|---|---|---|
+| `EASYHUB_ENV` | `development` | `production` |
+| `EASYHUB_DEV_MODE` | `true` | `false` |
+| `EASYHUB_DEMO_LOGIN_CODE` | 有访问码 | **空**（访问码登录只用于测试） |
+| `EASYHUB_COOKIE_SECURE` | `false` | `true` |
+| `EASYHUB_AUTO_CREATE` | `false/true` | `false` |
+| `EASYHUB_SEED_ON_START` | `false` | `false` |
+| `EASYHUB_DB_URL` | SQLite 或测试 MySQL | 生产 MySQL，最小权限账号 |
+| `EASYHUB_REDIS_URL` | 可能无密码 | 带密码/TLS 的内网 Redis |
+| `EASYHUB_CORS_ORIGINS` | 测试 IP | 生产 HTTPS 域名，非 `*` |
+| `VITE_ALLOW_DEV_LOGIN` | `true` | `false` |
+| `VITE_API_BASE_URL` | `/easyhub/api/v1` 或 `/api/v1` | 与实际 Nginx 路径一致 |
+| Nginx auth | 测试无 Basic Auth | 公司 SSO 网关；不要把 `/api` 匿名暴露 |
+
+### D. 测试环境绝对不要带到生产
+
+- [ ] 不要复制 `47.100.94.128:/opt/easyhub` 到生产；重新构建、重新迁移。
+- [ ] 不要复制测试 `.env`、访问码、`easyhub` 测试库、压测数据。
+- [ ] 不要使用测试 root/MySQL/Redis/SSH 凭据；全部轮换。
+- [ ] 不要保留 `EASYHUB_DEV_MODE=true`、`EASYHUB_DEMO_LOGIN_CODE`、`VITE_ALLOW_DEV_LOGIN=true`。
+- [ ] 不要保留演示账号/演示工具/演示截图作为生产数据。
+- [ ] 不要把 Nginx 配置里的测试子路径、测试证书、临时 Basic Auth 文件复制过去。
+
+### E. 最小可上线路径（业务接受“先上集市”时）
+
+1. 在预生产完成 P0 SSO（§9），用公司测试账号验收。
+2. 准备生产 MySQL/Redis/域名/证书；轮换所有凭据。
+3. 新库执行 Alembic；导入真实组织/人员/角色；**不执行 seed_all**。
+4. 构建生产前端：`VITE_ALLOW_DEV_LOGIN=false`、`VITE_API_BASE_URL=/api/v1`；Nginx 根路径 + TLS。
+5. 关闭 dev 登录和访问码；Nginx 前置公司 SSO；只暴露 443。
+6. 跑 §12 功能/权限/数据/性能验收。
+7. 配好监控与备份，做一次恢复演练。
+8. 切流量；观察 30 分钟；保留回滚版本。
 
 ---
 

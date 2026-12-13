@@ -1,4 +1,4 @@
-﻿# Easy Hub 后端（Python / FastAPI）
+# Easy Hub 后端（Python / FastAPI）
 
 按 [前端接口文档](../前端接口文档.md) 的 v1 联调契约实现的本地试点后端。业务规则以 [spec.md](../spec.md) 为准；本实现覆盖组织与任职、工具发布与审批、下载分发、收藏评价、通知、驾驶舱、统计、排行、积分账本、审计、用量回传和只读 MCP 入口。
 
@@ -15,6 +15,7 @@
 - 前端：`dist-deploy` 单文件，API base `/easyhub/api/v1`
 - 这是测试/演示部署（HTTP + 页面演示登录），**不是生产 SSO**；生产安全边界见 §8。
 - 复现/迁移步骤见 [deploy/linux.md](./deploy/linux.md)。
+- **正式生产部署前必须阅读 [../PRODUCTION_DEPLOYMENT.md](../PRODUCTION_DEPLOYMENT.md)**：含 SSO 接入、必改代码/配置、真实数据导入、未接前端页面和验收清单。
 
 ---
 

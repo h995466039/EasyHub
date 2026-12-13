@@ -1,4 +1,6 @@
-﻿# Easy Hub 测试环境（Debian 12）部署记录
+# Easy Hub 测试环境（Debian 12）部署记录
+
+> 这是**测试环境**记录。公司生产部署请先读 [../../PRODUCTION_DEPLOYMENT.md](../../PRODUCTION_DEPLOYMENT.md)，其中列出了 SSO、真实数据、必改代码/配置等生产准入项。
 
 当前测试地址：`http://47.100.94.128/easyhub/`（页面登录：演示账号 + 访问码）。
 
