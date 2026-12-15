@@ -1,7 +1,7 @@
 # Easy Hub 生产部署说明（供公司内 AI / 运维执行）
 
 > 适用版本：本仓库当前后端 + Vue 前端。
-> 当前公网 `http://47.100.94.128/easyhub/` 是**测试/演示环境**（HTTP + 页面演示登录 + 共享访问码），不是本文的生产标准。生产必须使用 HTTPS、公司 SSO、真实组织数据，并关闭所有演示入口。
+> 当前公网 `http://47.100.94.128/easyhub/` 是**测试/演示环境**（HTTP + 预置账号密码登录），不是本文的生产标准。生产必须使用 HTTPS、公司 SSO、真实组织数据，并关闭所有演示入口、轮换预置密码。
 > 系统结构与数据模型见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
 ---
@@ -10,7 +10,7 @@
 
 以下任一项未完成，**不要切生产流量**：
 
-- [ ] 公司 SSO 已接入（当前代码只有 `/auth/dev-login` 演示登录，**没有真实 SSO 端点**）。
+- [ ] 公司 SSO 已接入（当前代码只有本地账号密码 `/auth/login` 与 dev 登录，**没有真实 SSO 端点**）。
 - [ ] HTTPS 证书就绪，HTTP 301 到 HTTPS。
 - [ ] `EASYHUB_ENV=production`、`EASYHUB_DEV_MODE=false`、`EASYHUB_DEMO_LOGIN_CODE` 为空、`VITE_ALLOW_DEV_LOGIN=false`。
 - [ ] `EASYHUB_AUTO_CREATE=false`、`EASYHUB_SEED_ON_START=false`，数据库已由 Alembic 迁移。
@@ -29,18 +29,21 @@
 
 | 能力 | 当前仓库状态 | 生产要求 | 不改能否上线 |
 |---|---|---|---|
-| 公司 SSO | **未实现**，只有 `/auth/dev-login` 演示登录 | 接 OIDC/CAS/统一网关头，映射员工，禁用 dev 登录 | **不能** |
-| 页面登录 | 演示账号 + 共享访问码 | 替换为公司 SSO；删除访问码 | **不能** |
+| 公司 SSO | **未实现**，只有本地账号密码 `/auth/login` + dev 登录 | 接 OIDC/CAS/统一网关头，映射员工，禁用 dev 登录 | **不能** |
+| 页面登录 | 预置账号 + 初始密码（PBKDF2 哈希） | 替换为公司 SSO；轮换/停用预置账号 | **不能** |
 | 工具集市/详情/收藏/评价/下载/我的空间/通知 | 前端 API 模式已接 | 保留，接真实数据 | 可以 |
-| 驾驶舱/排行榜 | 后端有接口，前端 API 模式**未接** | 需要前端补页面，或确认暂不上线 | 视范围 |
-| 审核中心/系统管理/发布表单 | 前端仍是演示逻辑，API 模式隐藏 | 生产要发布/审批就必须补 | 视范围 |
-| 组织/人员/角色数据 | 只有演示 `seed_all` | 从 HR/组织系统导入，禁止 demo seed | **不能** |
+| 排行榜 | 后端有接口，前端 API 模式**已接**（工具/贡献者/部门） | 接真实数据并验收 | 可以 |
+| 驾驶舱 | 后端有接口，前端 API 模式**未接** | 需要前端补页面，或确认暂不上线 | 视范围 |
+| 审核中心 | 前端 API 模式**已接**（列表/详情/通过/退回） | 接真实数据并验收 | 可以 |
+| 系统管理（部门树/成员/新增子部门） | 前端 API 模式**已接** | 接真实组织数据并验收 | 可以 |
+| 发布表单 | 前端仍是演示逻辑，API 模式隐藏 | 生产要发布就必须补 | 视范围 |
+| 组织/人员/角色数据 | 只有演示 `seed_all`（部门树：数据通信维护部 → 路由器维护部/维护系统部/DCN园区维护部） | 从 HR/组织系统导入，禁止 demo seed | **不能** |
 | 文件存储 | 本地磁盘 `EASYHUB_STORAGE_DIR` | 持久卷/对象存储 + 病毒扫描 | 视合规 |
 | 限流 | 每 worker 进程内 | 网关或 Redis 全局限流 | 视规模 |
 | 通知/统计投影 | 同步写，无 outbox | 高可靠需要 outbox/后台消费者 | 视 SLA |
 | MySQL TLS | `database.py` 未内置 TLS 参数 | 内网私有链路或补 PyMySQL SSL | 视网络 |
 | 可观测性 | 请求日志 + `/ready` | 接公司监控/日志平台 | 视运维 |
-| 自动化测试 | 65 pytest / 21 前端 / Playwright 32 | 生产验收需另跑 §12 | 不能替代验收 |
+| 自动化测试 | 69 pytest / 21 前端 / Playwright 32 | 生产验收需另跑 §12 | 不能替代验收 |
 
 > 结论：**当前代码是“可演示 + 可继续开发”的状态，不是开箱即用的生产 SSO 版本。** 公司 AI 如果只能做部署、不能改代码，最多部署为内网演示，不能对外生产。
 
@@ -48,11 +51,11 @@
 
 | 优先级 | 文件/位置 | 当前 | 生产必须改成 | 验收 |
 |---|---|---|---|---|
-| P0 | `backend/app/routers/auth.py` | `/auth/dev-login` 演示登录 | 增加 `/auth/sso/login`、`/auth/sso/callback`；生产禁用 dev 登录 | 未登录 401/跳 SSO；SSO 用户可进 |
+| P0 | `backend/app/routers/auth.py` | 预置账号 `/auth/login` + dev 登录 | 增加 `/auth/sso/login`、`/auth/sso/callback`；生产禁用 dev 登录 | 未登录 401/跳 SSO；SSO 用户可进 |
 | P0 | `backend/app/config.py` | `dev_mode`、`demo_login_code` | 增加 SSO issuer/client/secret/redirect；生产校验禁止 dev | `Settings.validate()` 通过且 dev 不可用 |
-| P0 | `backend/app/security.py`、`deps.py` | Cookie 会话只由 dev 登录创建 | SSO 回调复用 `create_session`；或可信网关头解析 | 会话、登出、停用用户拒绝 |
-| P0 | `src/ApiLogin.vue` | 演示账号 + 访问码 | 改为“公司 SSO 登录”按钮/跳转 | 生产 bundle 无演示账号 |
-| P0 | `src/api/client.ts` | `VITE_ALLOW_DEV_LOGIN` 可开 dev | 生产 `VITE_ALLOW_DEV_LOGIN=false`，SSO 由后端跳转 | 页面无匿名入口 |
+| P0 | `backend/app/security.py`、`deps.py` | Cookie 会话由账号密码/dev 登录创建 | SSO 回调复用 `create_session`；或可信网关头解析 | 会话、登出、停用用户拒绝 |
+| P0 | `src/ApiLogin.vue` | 预置账号 + 密码 | 改为“公司 SSO 登录”按钮/跳转 | 生产 bundle 无预置账号提示 |
+| P0 | `src/api/client.ts` | `VITE_ALLOW_DEV_LOGIN` 控制 dev 登录 | 生产 `VITE_ALLOW_DEV_LOGIN=false`，SSO 由后端跳转 | 页面无匿名入口 |
 | P1 | `backend/app/database.py` | MySQL 连接无 TLS 参数 | 若 DB 跨网/云，增加 PyMySQL `ssl` 配置 | TLS 连接验证 |
 | P1 | `backend/app/limits.py` | 进程内限流 | 网关限流或 Redis 全局限流 | 多 worker 下限流一致 |
 | P1 | `backend/app/routers/downloads.py` + storage | 本地文件 | 对象存储/扫描适配器 | 下载审计 + 扫描状态 |
@@ -590,7 +593,7 @@ tar -czf /backup/easyhub-storage-$(date +%F).tar.gz -C /opt/easyhub storage
 ### 权限
 
 - [ ] 普通员工不能访问管理/他人草稿。
-- [ ] 部门管理员不能越权到其它部门。
+- [ ] 部长只能管理本部门范围（根部门部长按 ROOT 范围），不能越权到其它部门。
 - [ ] 作者不能自审。
 - [ ] 离职/停用人员无法登录和下载。
 

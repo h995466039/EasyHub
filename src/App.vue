@@ -12,7 +12,10 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView } from './store'
+import Approvals from './Approvals.vue'
+import OrgAdmin from './OrgAdmin.vue'
+import Rankings from './Rankings.vue'
 import ApiLogin from './ApiLogin.vue'
 import Market from './Market.vue'
 import Workspace from './Workspace.vue'
@@ -47,7 +50,7 @@ function glow(e:PointerEvent){
 const market = ref<InstanceType<typeof Market>>()
 const dialog = ref<HTMLDialogElement>()
 const pages = computed(() => apiMode
-  ? ['工具集市','我的空间'] as const
+  ? ['工具集市','排行榜','我的空间'] as const
   : ['驾驶舱','工具集市','排行榜','我的空间'] as const)
 const navIcons: Record<string, Component> = { '驾驶舱': Gauge, '工具集市': Store, '排行榜': Trophy, '我的空间': UserRound }
 const works = computed(() => library.value.filter(e=>e.author===profile.value))
@@ -82,8 +85,8 @@ onUnmounted(() => {
         </button>
         <nav class="row">
           <button v-for="p in pages" :key="p" :aria-current="page===p?'page':undefined" :class="{current:page===p}" @click="navigate(p)"><component :is="navIcons[p]" :size="17"/>{{ p }}</button>
-          <button v-if="reviewer" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="queue.length">{{ queue.length }}</sup></button>
-          <button v-if="canAdmin" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">系统管理</button>
+          <button v-if="reviewer || (apiMode && apiReviewerView)" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="!apiMode && queue.length">{{ queue.length }}</sup></button>
+          <button v-if="canAdmin || (apiMode && apiOrgView)" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">系统管理</button>
         </nav>
         <div class="row actions">
           <CommandDeck ref="deck" v-model="dark"/>
@@ -116,8 +119,8 @@ onUnmounted(() => {
               <button @click="toSpace('我的发布')"><UserRound/>我的发布</button>
               <button @click="toSpace('草稿箱')"><Layers/>草稿箱</button>
               <button @click="toSpace('我的收藏')"><Bookmark/>我的收藏</button>
-              <button v-if="reviewer" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
-              <button class="admin-menu" v-if="canAdmin" @click="navigate('系统管理')"><Settings2/>系统管理</button>
+              <button v-if="reviewer || (apiMode && apiReviewerView)" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
+              <button class="admin-menu" v-if="canAdmin || (apiMode && apiOrgView)" @click="navigate('系统管理')"><Settings2/>系统管理</button>
               <button @click="modal='rules'"><Medal/>积分规则</button>
               <button class="menu-find" @click="deck?.open()"><Gauge/>快速搜索</button>
               <button v-if="!apiMode" @click="modal='switch'"><Users/>切换演示身份</button>
@@ -130,8 +133,11 @@ onUnmounted(() => {
     <div v-if="apiMode && apiError" class="api-banner error" role="alert">后端连接失败：{{ apiError }}。请确认 API 已启动并配置了 VITE_API_BASE_URL。</div>
     <div v-else-if="apiMode && !apiReady" class="api-banner">正在从 Easy Hub 后端加载真实数据…</div>
     <Dashboard v-if="page==='驾驶舱' && !apiMode" :key="view.id"/>
-    <Administration v-else-if="page==='系统管理' && canAdmin"/>
+    <OrgAdmin v-else-if="page==='系统管理' && apiMode && apiOrgView"/>
+    <Administration v-else-if="page==='系统管理' && !apiMode && canAdmin"/>
+    <Approvals v-else-if="page==='审核中心' && apiMode && apiReviewerView"/>
     <Market v-else-if="page==='工具集市'" ref="market"/>
+    <Rankings v-else-if="page==='排行榜' && apiMode"/>
     <Workspace v-else :key="page"/>
     <dialog ref="dialog" :class="{wide:modal==='publish'||modal==='detail'||modal==='review'}" @cancel.prevent="closeModal" @click.self="modal!=='publish' && closeModal()" aria-labelledby="dialog-name">
       <div class="dialog-wrap" v-if="modal" :key="modal">

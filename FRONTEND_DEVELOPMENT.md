@@ -48,7 +48,7 @@ npm run build:deploy  # 子路径部署单文件
 src/
 ├─ main.ts             # 入口；API 模式先 restoreApi()
 ├─ App.vue             # 顶栏/导航/弹窗/主题/登录门禁
-├─ ApiLogin.vue        # 页面登录（演示账号 + 访问码）
+├─ ApiLogin.vue        # 账号密码登录（预置账号，无注册）
 ├─ store.ts            # 单例响应式 store + 业务动作
 ├─ model.ts            # Entry/Hub/Review/Audience 等类型
 ├─ data.ts             # 演示用户/工具数据
@@ -64,6 +64,9 @@ src/
 ├─ Market.vue          # 工具集市
 ├─ Detail.vue          # 工具详情/下载/收藏/评价
 ├─ Workspace.vue       # 我的空间/审核/排行（API 模式部分）
+├─ Approvals.vue       # 审核中心（API 模式：待审/详情/通过/退回）
+├─ OrgAdmin.vue        # 系统管理（API 模式：部门树/成员/新增子部门）
+├─ Rankings.vue        # 排行榜（API 模式：工具/贡献者/部门）
 ├─ Dashboard.vue       # 驾驶舱（API 模式未接）
 ├─ Administration.vue  # 系统管理（API 模式未接）
 ├─ Publish.vue         # 发布表单（API 模式未接）
@@ -89,8 +92,8 @@ src/
 main.ts
   └─ apiMode ? restoreApi() : 直接挂载 App
       └─ ApiLogin
-          └─ loginApi(person, code)
-              └─ POST /auth/dev-login
+          └─ loginApi(username, password)
+              └─ POST /auth/login
                   └─ loadApi()
                       ├─ GET /me
                       ├─ GET /me/views
@@ -128,13 +131,16 @@ export const bookmarks = computed(() => library.value.filter(e => e.savers.inclu
 API 模式页面：
 
 - `工具集市` → `Market.vue`
+- `排行榜` → `Rankings.vue`
 - `我的空间` → `Workspace.vue`
-- 登录页 → `ApiLogin.vue`
+- `审核中心` → `Approvals.vue`（当前账号有 `release.review` 任职时可见）
+- `系统管理` → `OrgAdmin.vue`（当前账号有 `directory.read` 任职时可见；部门树/成员/新增子部门）
+- 登录页 → `ApiLogin.vue`（账号 + 密码，无注册入口）
 
 API 模式**未接**页面：
 
-- `驾驶舱`、`排行榜`、`审核中心`、`系统管理`、`发布表单`。
-- 当前 `navigate()` 会 toast “下一阶段接入”，并保持 API 模式导航只有集市/我的空间。
+- `驾驶舱`、`发布表单`。
+- 当前 `navigate()` 会 toast “下一阶段接入”，API 模式导航开放集市/排行榜/我的空间/审核中心/系统管理。
 
 ---
 
@@ -147,7 +153,9 @@ API 模式**未接**页面：
   - 写请求自动生成 `Idempotency-Key`；
   - 401 时重新探测会话；
   - 解析 `{code,message,request_id,fields}` 为 `ApiError`。
-- `loginDev(person, accessCode)`：演示登录；后端校验访问码。
+- `loginUsername(username, password)`：预置账号密码登录；`POST /auth/login`，无注册入口。
+- `loginDev(person, accessCode)`：仅本地 dev 模式兼容保留；不在登录页使用。
+- `listApprovals` / `getApproval` / `decideApproval`：审核中心接口，请求携带 `X-Assignment-Id` 与 `If-Match`。
 - `logoutSession()`：删除后端会话 + 本地状态。
 - `downloadTool(toolId, versionId)`：创建下载 grant，再 fetch content。
 - `apiUrl()` 处理根路径与子路径：

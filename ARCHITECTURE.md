@@ -83,7 +83,7 @@ uvicorn worker
 - Debian 12，Nginx 80 子路径 `/easyhub/`；
 - FastAPI systemd，127.0.0.1:8000，1 worker；
 - 本机 MySQL 8 + Redis 7；
-- 页面登录（演示账号 + 访问码），不是生产认证；
+- 页面登录（预置账号 + 密码，PBKDF2 哈希存储；不开放注册），不是生产认证；
 - 前端 `dist-deploy` 单文件。
 
 生产目标：HTTPS + 公司 SSO + 4-8 workers + MySQL/Redis 内网，详见生产部署文档。
@@ -167,7 +167,7 @@ HTTP 状态码映射：400/401/403/404/409/410/413/415/422/428/429/500/503。
 ### 3.6 OpenAPI / API 规模
 
 - OpenAPI 3.1：`/api/v1/openapi.json`；
-- 78 条路径 / 90 个操作；
+- 79 条路径 / 91 个操作；
 - 路由前缀：`auth`、`me`、`tools`、`downloads`、`domains`、`applications`、`grants`、`departments`、`memberships`、`assignments`、`roles`、`audits`、`versions`、`artifacts`、`approvals`、`dashboards`、`rankings`、`statistics`、`usage-events`、`mcp`。
 
 ---
@@ -359,8 +359,8 @@ sequenceDiagram
     participant B as Browser
     participant A as API
     participant D as MySQL
-    B->>A: POST /auth/dev-login {person_id, access_code}
-    A->>A: 校验 dev_mode/访问码
+    B->>A: POST /auth/login {username, password}
+    A->>A: 查预置账号 + 校验 PBKDF2 密码哈希
     A->>D: 查 Person
     A->>D: INSERT sessions(id=sha256(token), expires_at)
     A-->>B: Set-Cookie easyhub_session=token
@@ -370,7 +370,7 @@ sequenceDiagram
     A-->>B: person + department + actions
 ```
 
-生产应由公司 SSO 完成身份校验，再复用 `create_session`（见生产文档 §9）。当前 `/auth/dev-login` 只是演示，`EASYHUB_DEMO_LOGIN_CODE` 是共享访问码，不是用户级密码。
+预置账号由组织/HR 导入（pilot 用 `seed.py`），无自助注册接口；`person.username` + `person.password_hash`（PBKDF2-HMAC-SHA256）。`/auth/dev-login` 与 `X-Dev-Person` 仅在 `EASYHUB_DEV_MODE=true` 时开放，供测试与脚本使用。生产应由公司 SSO 完成身份校验，再复用 `create_session`（见生产文档 §9）。
 
 ### 5.2 集市可见性
 
@@ -500,7 +500,7 @@ sequenceDiagram
 | 组件组合 | `App.vue` + 页面/弹窗组件 | 页面切换、模态、主题 |
 | 乐观 UI | 收藏/评价 | 先更新本地，再以服务端结果校正 |
 | 单文件构建 | `vite-plugin-singlefile` | 一个 HTML 部署，降低静态资源运维 |
-| 登录页 | `ApiLogin.vue` | 演示账号 + 访问码；未来替换 SSO |
+| 登录页 | `ApiLogin.vue` | 预置账号 + 密码（无注册）；未来替换 SSO |
 | 本地持久化 | demo `localStorage` | 演示状态可刷新保留；API 模式禁用 |
 
 ### 6.3 前端状态与数据流
@@ -508,7 +508,7 @@ sequenceDiagram
 ```text
 ApiLogin
   └─ loginApi(person, code)
-      └─ POST /auth/dev-login
+      └─ POST /auth/login
           └─ loadApi()
               ├─ GET /me
               ├─ GET /me/views
@@ -533,12 +533,15 @@ ApiLogin
 | 组件 | 职责 | API 模式状态 |
 |---|---|---|
 | `App.vue` | 顶栏、导航、用户菜单、弹窗、主题 | 已接（登录/退出） |
-| `ApiLogin.vue` | 演示账号 + 访问码登录 | 已接 |
+| `ApiLogin.vue` | 预置账号 + 密码登录 | 已接 |
 | `Market.vue` | 集市搜索/筛选/排序/贡献者侧栏 | 已接 |
 | `Detail.vue` | 详情、外链/下载、收藏、评价 | 已接 |
 | `Workspace.vue` | 我的发布/收藏/评价/审核 | 我的空间已接；审核仍是 demo |
 | `Dashboard.vue` | 七类驾驶舱 | **未接**，API 模式隐藏 |
-| `Administration.vue` | 组织/角色/审计 | **未接** |
+| `Administration.vue` | 组织/角色/审计（演示模式） | 演示模式可用 |
+| `OrgAdmin.vue` | API 模式部门树/成员/新增子部门 | 已接 |
+| `Rankings.vue` | API 模式排行榜（工具/贡献者/部门） | 已接 |
+| `Approvals.vue` | API 模式审核中心 | 已接 |
 | `Publish.vue` | 三步发布表单 | **未接**，API 模式隐藏 |
 | `DemoBar.vue` | 演示模式控制 | 仅 demo |
 | `ApiLogin` 之外 | `CommandDeck`、`AreaPicker`、`ResourceCard` 等 | 通用 UI |
@@ -630,7 +633,7 @@ ApiLogin
 | CORS | 白名单 + credentials | 已实现 |
 | 审计 | 操作者/范围/前后快照/request_id | 已实现 |
 | 生产守卫 | 禁 dev/SQLite/insecure cookie/auto create/seed/wildcard CORS | 已实现 |
-| SSO | 仅 dev-login + 访问码 | **未实现，生产阻塞** |
+| SSO | 预置账号密码登录（PBKDF2）+ dev-login 仅本地 | **未实现，生产阻塞** |
 | 文件扫描 | 仅扩展名/大小/SHA-256，无杀毒 | **未实现** |
 | 限流 | 进程内固定窗口 | 多 worker 不共享 |
 | 密钥管理 | env 文件/系统环境变量 | 需公司 secret manager |
@@ -657,10 +660,10 @@ E2E 报告：`backend/e2e/report/report.html`；前端 API 截图：`backend/e2e
 
 ### P0（生产阻塞）
 
-1. **SSO 未实现**：当前仅 dev-login + 访问码；必须接 OIDC/CAS/网关头。
+1. **SSO 未实现**：当前是预置账号密码登录 + 本地 dev-login；必须接 OIDC/CAS/网关头。
 2. **真实组织数据未自动导入**：`seed.py` 只是演示；需要 HR 导入。
-3. **前端未接页面**：驾驶舱/排行/审核/管理/发布；若业务需要，必须先补。
-4. **测试环境凭据/访问码/演示数据不能复用**。
+3. **前端未接页面**：驾驶舱/排行/发布（审核中心、部门树/系统管理已在 API 模式接入）；若业务需要，必须先补。
+4. **测试环境凭据/预置密码/演示数据不能复用**。
 
 ### P1（上线质量）
 

@@ -9,7 +9,7 @@ import { applyOrg, initialOrg, planChange, type OrgChange } from './organization
 import type { Draft, Area } from './model'
 import { canReview, contributors, isVisible, type Entry, type Hub, type Kind, type Sort } from './model'
 import { apiMode, devPerson } from './api/config'
-import { ensureSession, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getViews, listTools, loginDev, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
+import { ensureSession, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getViews, listTools, loginUsername, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
 import { applyDetail, applyReviews, syncPerson, toEntry, toEntryFromBrief, toNotice } from './api/adapters'
 import { removeReview, upsertReview } from './api/client'
 import { domains } from './model'
@@ -34,6 +34,15 @@ export const apiAuthError = ref('')
 export const apiError = ref('')
 export const apiRole = ref('')
 export const apiPersonName = ref('')
+export const apiViews = ref<import('./api/types').ApiView[]>([])
+export const apiReviewerView = computed(() =>
+  apiViews.value.find(view => view.actions?.includes('release.review')) || null,
+)
+export const apiOrgView = computed(() =>
+  apiViews.value.find(
+    view => view.template_key !== 'personal' && view.actions?.includes('directory.read'),
+  ) || null,
+)
 const detailCache = new Map<string, Promise<void>>()
 
 export async function restoreApi(): Promise<void> {
@@ -52,13 +61,13 @@ export async function restoreApi(): Promise<void> {
   }
 }
 
-export async function loginApi(personId: string, accessCode = ''): Promise<boolean> {
+export async function loginApi(username: string, password: string): Promise<boolean> {
   if (!apiMode) return true
   loginPending.value = true
   apiAuthError.value = ''
   apiError.value = ''
   try {
-    await loginDev(personId, accessCode)
+    await loginUsername(username, password)
     const ok = await loadApi()
     if (!ok) {
       apiAuthenticated.value = false
@@ -86,6 +95,9 @@ export async function logoutApi(): Promise<void> {
   apiAuthError.value = ''
   hub.entries = []
   hub.notices = []
+  apiViews.value = []
+  apiRole.value = ''
+  apiPersonName.value = ''
   detailCache.clear()
 }
 
@@ -98,6 +110,7 @@ export async function loadApi(): Promise<boolean> {
     apiPersonName.value = person.display_name
     hub.uid = syncPerson(person)
     const views = await getViews()
+    apiViews.value = views.items
     apiRole.value = views.items[0]?.display_name || '员工'
     const [result, myTools, favorites, myReviews, notifications] = await Promise.all([
       listTools({ limit: 100 }),
@@ -281,11 +294,16 @@ export function resetFilters() {
   limitedOnly.value = false; onlyHighScore.value = false; area.value=''
 }
 export function navigate(to: typeof page.value) {
-  if (apiMode && (to==='驾驶舱' || to==='排行榜' || to==='审核中心' || to==='系统管理')) {
-    toast('该页面将在下一阶段接入真实接口')
-    return
+  if (apiMode) {
+    const allowed = to === '工具集市' || to === '我的空间' || to === '排行榜'
+      || (to === '审核中心' && apiReviewerView.value)
+      || (to === '系统管理' && apiOrgView.value)
+    if (!allowed) {
+      toast('该页面将在下一阶段接入真实接口')
+      return
+    }
   }
-  if ((to==='审核中心' && !reviewer.value) || (to==='系统管理' && !canAdmin.value)) return
+  if (!apiMode && ((to==='审核中心' && !reviewer.value) || (to==='系统管理' && !canAdmin.value))) return
   closeModal(); menu.value = ''
   page.value = to
   window.scrollTo({ top: 0 })

@@ -1,9 +1,11 @@
-"""Pilot fixture.
+"""Pilot fixture for 数据通信维护部.
 
-The fixture mirrors the acceptance context in spec.md §11: a root organization
-with 研发部 (and its 工具组), 运营部 and 财务部; two independent reviewers; a
-lead appointed over two branches; and a tool published by 林岚 to 研发部 and
-运营部. All IDs and people are fictional.
+The fixture models a department tree: 数据通信维护部 (root) with three
+sub-departments 路由器维护部, 维护系统部 and DCN园区维护部. Every department is
+led by a 部长 (same role display name; authority differs by department level
+and assignment scope). Every employee belongs to exactly one primary department
+and has a pre-provisioned username/password account. All IDs and people are
+fictional pilot data.
 """
 
 from __future__ import annotations
@@ -40,17 +42,21 @@ from .models import (
     ToolVersion,
     UsageFact,
 )
-from .security import hash_token
+from .security import hash_password, hash_token
 from .services import access, score
 from .services.validation import normalize_key
 from .timeutil import now_utc
 
 ORG_ID = "org_1"
-ROOT = "dep_root"
-DEV = "dep_dev"
-OPS = "dep_ops"
-FIN = "dep_fin"
-TOOLS = "dep_tools"
+ORG_NAME = "数据通信维护部"
+ROOT = "dep_root"    # 数据通信维护部（部门树根节点）
+DEV = "dep_dev"      # 路由器维护部
+OPS = "dep_ops"      # 维护系统部
+FIN = "dep_fin"      # DCN园区维护部
+
+# Pilot accounts share one initial password; production must rotate passwords
+# or replace this local sign-in with the corporate SSO gateway.
+PILOT_PASSWORD = "EasyHub" + "@" + "123"
 
 NOW = now_utc()
 
@@ -64,17 +70,16 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
     if db.scalar(select(func.count(Organization.id))) and not force:
         return False
 
-    org = Organization(id=ORG_ID, display_name="示例组织", time_zone=settings.time_zone)
+    org = Organization(id=ORG_ID, display_name=ORG_NAME, time_zone=settings.time_zone)
     db.add(org)
     db.flush()
 
     # --- organization ----------------------------------------------------
     departments = [
-        Department(id=ROOT, org_id=ORG_ID, code="ROOT", name="示例组织", normalized_name=normalize_key("示例组织"), parent_id=None, path_ids=[ROOT]),
-        Department(id=DEV, org_id=ORG_ID, code="DEV", name="研发部", normalized_name=normalize_key("研发部"), parent_id=ROOT, path_ids=[ROOT, DEV]),
-        Department(id=OPS, org_id=ORG_ID, code="OPS", name="运营部", normalized_name=normalize_key("运营部"), parent_id=ROOT, path_ids=[ROOT, OPS]),
-        Department(id=FIN, org_id=ORG_ID, code="FIN", name="财务部", normalized_name=normalize_key("财务部"), parent_id=ROOT, path_ids=[ROOT, FIN]),
-        Department(id=TOOLS, org_id=ORG_ID, code="TOOLS", name="工具组", normalized_name=normalize_key("工具组"), parent_id=DEV, path_ids=[ROOT, DEV, TOOLS]),
+        Department(id=ROOT, org_id=ORG_ID, code="ROOT", name=ORG_NAME, normalized_name=normalize_key(ORG_NAME), parent_id=None, path_ids=[ROOT]),
+        Department(id=DEV, org_id=ORG_ID, code="ROUTER", name="路由器维护部", normalized_name=normalize_key("路由器维护部"), parent_id=ROOT, path_ids=[ROOT, DEV]),
+        Department(id=OPS, org_id=ORG_ID, code="SYS", name="维护系统部", normalized_name=normalize_key("维护系统部"), parent_id=ROOT, path_ids=[ROOT, OPS]),
+        Department(id=FIN, org_id=ORG_ID, code="DCN", name="DCN园区维护部", normalized_name=normalize_key("DCN园区维护部"), parent_id=ROOT, path_ids=[ROOT, FIN]),
     ]
     db.add_all(departments)
 
@@ -84,22 +89,42 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
     db.flush()
 
     # --- people ----------------------------------------------------------
-    people: list[tuple[str, str, str, str | None]] = [
-        ("p_lin", "林岚", DEV, "数据工程师"),
-        ("p_zhou", "周禾", OPS, "运营专员"),
-        ("p_wang", "王博文", FIN, "财务分析师"),
-        ("p_chen", "陈子航", TOOLS, "工具组工程师"),
-        ("p_xu", "许欣然", OPS, "运营负责人"),
-        ("p_shen", "沈佳宁", DEV, "组织管理员"),
-        ("p_liang", "梁晨", DEV, "研发负责人"),
-        ("p_sun", "孙悦", OPS, "运营专员"),
-        ("p_zhao", "赵敏", FIN, "平台运营"),
-        ("p_qi", "齐远", TOOLS, "工具工程师"),
-        ("p_he", "何川", DEV, "应用负责人"),
-        ("p_new", "新同事", "", None),
+    # (person_id, display_name, department_id, job_title, username)
+    people: list[tuple[str, str, str, str | None, str]] = [
+        ("p_lin", "林岚", DEV, "路由器维护工程师", "linlan"),
+        ("p_zhou", "周禾", OPS, "维护系统部部长", "zhouhe"),
+        ("p_wang", "王博文", FIN, "DCN园区维护部部长", "wangbowen"),
+        ("p_chen", "陈子航", DEV, "路由器维护部审核员", "chenzihang"),
+        ("p_xu", "许欣然", OPS, "数据通信维护部质量审核员", "xuxinran"),
+        ("p_shen", "沈佳宁", ROOT, "数据通信维护部部长", "shenjianing"),
+        ("p_liang", "梁晨", DEV, "路由器维护部部长", "liangchen"),
+        ("p_sun", "孙悦", OPS, "维护系统部运维工程师", "sunyue"),
+        ("p_zhao", "赵敏", ROOT, "平台运营专员", "zhaomin"),
+        ("p_qi", "齐远", DEV, "路由器维护部工程师", "qiyuan"),
+        ("p_he", "何川", DEV, "工具应用负责人", "hechuan"),
+        ("p_new", "新同事", DEV, "路由器维护部工程师", "xintongshi"),
+        ("p_r1", "张伟", DEV, "路由器维护工程师", "zhangwei"),
+        ("p_r2", "李娜", DEV, "路由器维护工程师", "lina"),
+        ("p_r3", "王强", DEV, "网络监控工程师", "wangqiang"),
+        ("p_s1", "刘洋", OPS, "系统运维工程师", "liuyang"),
+        ("p_s2", "陈静", OPS, "系统运维工程师", "chenjing"),
+        ("p_s3", "杨帆", OPS, "系统运维工程师", "yangfan"),
+        ("p_d1", "吴磊", FIN, "DCN园区运维工程师", "wulei"),
+        ("p_d2", "周婷", FIN, "DCN园区运维工程师", "zhouting"),
+        ("p_d3", "徐涛", FIN, "DCN园区运维工程师", "xutao"),
     ]
-    for person_id, name, dept_id, title in people:
-        db.add(Person(id=person_id, org_id=ORG_ID, display_name=name, job_title=title))
+    pilot_password_hash = hash_password(PILOT_PASSWORD)
+    for person_id, name, dept_id, title, username in people:
+        db.add(
+            Person(
+                id=person_id,
+                org_id=ORG_ID,
+                display_name=name,
+                job_title=title,
+                username=username,
+                password_hash=pilot_password_hash,
+            )
+        )
         if dept_id:
             db.add(
                 Membership(
@@ -118,9 +143,9 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
     roles = [
         Role(id="r_staff", org_id=ORG_ID, code="STAFF", display_name="员工", normalized_name=normalize_key("员工"), permission_keys=base, template_keys=["personal"]),
         Role(id="r_creator", org_id=ORG_ID, code="CREATOR", display_name="创作者", normalized_name=normalize_key("创作者"), permission_keys=base + ["tool.stats.own"], template_keys=["creator"]),
-        Role(id="r_lead", org_id=ORG_ID, code="LEAD", display_name="团队负责人", normalized_name=normalize_key("团队负责人"), permission_keys=base + ["stats.department", "stats.compare", "rankings.read", "statistics.read", "directory.read"], template_keys=["department"]),
-        Role(id="r_reviewer", org_id=ORG_ID, code="REVIEWER", display_name="域管理员", normalized_name=normalize_key("域管理员"), permission_keys=base + ["release.review", "ops.department", "rankings.read", "statistics.read", "directory.read"], template_keys=["operations"]),
-        Role(id="r_admin", org_id=ORG_ID, code="ADMIN", display_name="部门管理员", normalized_name=normalize_key("部门管理员"), permission_keys=base + ["app.manage", "tools.archive", "tools.suspend", "tools.transfer", "release.review", "ops.department", "directory.read", "departments.read", "departments.manage", "memberships.manage", "assignment.manage", "role.create", "role.rename", "role.policy.manage", "role.disable", "domains.manage", "audit.read", "stats.department", "stats.organization", "stats.person", "stats.compare", "rankings.read", "statistics.read"], template_keys=["organization", "operations"]),
+        Role(id="r_lead", org_id=ORG_ID, code="LEAD", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=base + ["stats.department", "stats.compare", "rankings.read", "statistics.read", "directory.read"], template_keys=["department"]),
+        Role(id="r_reviewer", org_id=ORG_ID, code="REVIEWER", display_name="审核员", normalized_name=normalize_key("审核员"), permission_keys=base + ["release.review", "ops.department", "rankings.read", "statistics.read", "directory.read"], template_keys=["operations"]),
+        Role(id="r_admin", org_id=ORG_ID, code="ADMIN", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=base + ["app.manage", "tools.archive", "tools.suspend", "tools.transfer", "release.review", "ops.department", "directory.read", "departments.read", "departments.manage", "memberships.manage", "assignment.manage", "role.create", "role.rename", "role.policy.manage", "role.disable", "domains.manage", "audit.read", "stats.department", "stats.organization", "stats.person", "stats.compare", "rankings.read", "statistics.read"], template_keys=["organization", "operations"]),
         Role(id="r_platform", org_id=ORG_ID, code="PLATFORM", display_name="平台运营", normalized_name=normalize_key("平台运营"), permission_keys=base + ["ops.platform", "audit.read", "stats.organization", "rankings.read", "statistics.read"], template_keys=["platform"]),
         Role(id="r_app", org_id=ORG_ID, code="APP_OWNER", display_name="应用负责人", normalized_name=normalize_key("应用负责人"), permission_keys=base + ["app.metrics"], template_keys=["application"]),
     ]
@@ -143,27 +168,27 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
             )
         )
 
-    for person_id, _name, dept_id, _title in people:
+    for person_id, _name, dept_id, _title, _username in people:
         if dept_id:
             assign(f"a_self_{person_id}", person_id, "r_staff", "SELF", person_id, label="本人")
     assign("a_lin_creator", "p_lin", "r_creator", "SELF", "p_lin", label="本人")
-    assign("a_zhou_ops", "p_zhou", "r_lead", "DEPARTMENT", OPS, label="运营部")
-    assign("a_liang_dev", "p_liang", "r_lead", "DEPARTMENT", DEV, descendants=True, label="研发部及下级")
-    assign("a_liang_ops", "p_liang", "r_lead", "DEPARTMENT", OPS, label="运营部")
-    assign("a_chen_review", "p_chen", "r_reviewer", "DEPARTMENT", DEV, descendants=True, label="研发部及下级")
-    assign("a_xu_review", "p_xu", "r_reviewer", "ROOT", ROOT, label="全组织")
-    assign("a_shen_admin", "p_shen", "r_admin", "ROOT", ROOT, label="全组织")
-    assign("a_zhao_platform", "p_zhao", "r_platform", "ROOT", ROOT, label="全组织")
-    assign("a_he_app", "p_he", "r_app", "ROOT", ROOT, label="全组织")
+    assign("a_zhou_ops", "p_zhou", "r_lead", "DEPARTMENT", OPS, label="维护系统部")
+    assign("a_liang_dev", "p_liang", "r_lead", "DEPARTMENT", DEV, label="路由器维护部")
+    assign("a_wang_dcn", "p_wang", "r_lead", "DEPARTMENT", FIN, label="DCN园区维护部")
+    assign("a_chen_review", "p_chen", "r_reviewer", "DEPARTMENT", DEV, label="路由器维护部")
+    assign("a_xu_review", "p_xu", "r_reviewer", "ROOT", ROOT, label="数据通信维护部")
+    assign("a_shen_admin", "p_shen", "r_admin", "ROOT", ROOT, label="数据通信维护部")
+    assign("a_zhao_platform", "p_zhao", "r_platform", "ROOT", ROOT, label="数据通信维护部")
+    assign("a_he_app", "p_he", "r_app", "ROOT", ROOT, label="数据通信维护部")
     db.flush()
 
     # --- domains ---------------------------------------------------------
     domains = [
-        ("domain_office", "办公协作", "magic", 10),
-        ("domain_dev", "研发效能", "terminal", 20),
-        ("domain_design", "设计创意", "figma", 30),
+        ("domain_office", "综合办公", "magic", 10),
+        ("domain_dev", "网络运维", "terminal", 20),
+        ("domain_design", "园区网络", "figma", 30),
         ("domain_data", "数据处理", "excel", 40),
-        ("domain_ops", "运营管理", "chart", 50),
+        ("domain_ops", "监控调度", "chart", 50),
     ]
     for domain_id, name, icon, order in domains:
         db.add(
@@ -306,7 +331,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         version_id="v_12",
         kind="UTILITY",
         name="表格合并助手",
-        summary="合并门店报表并按订单编号去重。",
+        summary="合并巡检报表并按站点编号去重。",
         instructions="选择文件，核对表头后导出汇总表。",
         tags=["表格合并", "去重"],
         domain_id="domain_data",
@@ -357,7 +382,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         tags=["开发调试", "数据处理"],
         domain_id="domain_dev",
         creator="p_qi",
-        owner_dept=TOOLS,
+        owner_dept=DEV,
         maintainer="p_qi",
         audience_mode="OWNER_TREE",
         selected=[],
@@ -397,10 +422,10 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         tool_id="t_figma",
         version_id="v_figma",
         kind="MCP",
-        name="Figma MCP",
-        summary="连接 Figma 设计稿，获取组件、样式与布局信息。",
-        instructions="在 MCP 客户端中添加服务，通过团队授权连接设计空间。",
-        tags=["设计协作", "前端开发"],
+        name="网管拓扑 MCP",
+        summary="连接综合网管，查询路由器、交换机端口状态与链路拓扑。",
+        instructions="在 MCP 客户端中添加网管服务，通过部门授权连接设备视图。",
+        tags=["网络拓扑", "故障定位"],
         domain_id="domain_design",
         creator="p_liang",
         owner_dept=DEV,
@@ -412,7 +437,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         source_type="URL",
         artifact_id=None,
         https_url="https://example.org/figma-mcp",
-        manifest={"environment": "任意 MCP 客户端", "data_access": "仅已授权设计文件", "transport": "Streamable HTTP", "authorization": "团队空间授权", "data_scope": "所选图层"},
+        manifest={"environment": "任意 MCP 客户端", "data_access": "仅已授权设备视图", "transport": "Streamable HTTP", "authorization": "部门授权", "data_scope": "所选网络区域"},
         published_days_ago=40,
         icon_key="figma",
     )
@@ -420,10 +445,10 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         tool_id="t_code",
         version_id="v_code",
         kind="SKILL",
-        name="代码审查助手",
-        summary="智能检查代码变更，发现潜在问题并给出优化建议。",
-        instructions="在助手中选中需要审查的变更，并说明预期行为。",
-        tags=["代码审查", "研发效能"],
+        name="配置核查助手",
+        summary="检查路由器配置变更，发现潜在问题并给出修复建议。",
+        instructions="在助手中选中需要审查的配置片段，并说明变更目的。",
+        tags=["配置审查", "网络运维"],
         domain_id="domain_dev",
         creator="p_lin",
         owner_dept=DEV,
@@ -435,7 +460,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         source_type="FILE",
         artifact_id="art_code",
         https_url=None,
-        manifest={"environment": "任意支持 SKILL 的助手", "data_access": "用户选中的代码片段", "client": "示例助手", "input_example": "变更 diff", "output_example": "审查意见"},
+        manifest={"environment": "任意支持 SKILL 的助手", "data_access": "用户选中的配置片段", "client": "示例助手", "input_example": "配置 diff", "output_example": "核查意见"},
         published_days_ago=10,
         icon_key="code",
     )
@@ -472,7 +497,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         tags=["自动化", "开发调试"],
         domain_id="domain_dev",
         creator="p_qi",
-        owner_dept=TOOLS,
+        owner_dept=DEV,
         maintainer="p_qi",
         audience_mode="OWNER_ONLY",
         selected=[],
@@ -486,7 +511,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         icon_key="terminal",
     )
 
-    # A pending release from 运营部 to 研发部: approval scope is the root.
+    # A pending release from 维护系统部 to 路由器维护部: approval scope is the root.
     pending_version = ToolVersion(
         id="v_pending",
         tool_id="t_pending",
@@ -580,9 +605,9 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         id="t_draft",
         org_id=ORG_ID,
         kind="UTILITY",
-        name="门店数据清洗",
-        summary="按门店编号清洗重复记录。",
-        instructions="导入表格后选择门店编号列。",
+        name="站点数据清洗",
+        summary="按站点编号清洗重复的巡检记录。",
+        instructions="导入表格后选择站点编号列。",
         domain_id="domain_data",
         tags=["清洗"],
         icon_key="database",
@@ -775,10 +800,10 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
 
     review(t_sheet, v_sheet, "p_zhou", 5, "按订单编号去重后结果准确。", _at(1))
     figma_reviewers = [
-        ("p_zhou", 5, "还原表单组件时很方便。"),
-        ("p_sun", 4, "读取样式变量的能力很实用。"),
-        ("p_chen", 5, "组件尺寸和约束读取准确。"),
-        ("p_lin", 4, "设计稿定位很快。"),
+        ("p_zhou", 5, "排查端口状态时很方便。"),
+        ("p_sun", 4, "链路拓扑查询结果很准确。"),
+        ("p_chen", 5, "故障定位时能快速找到设备。"),
+        ("p_lin", 4, "查询设备视图很快。"),
         ("p_he", 5, "接入手册清晰。"),
     ]
     for person_id, rating, text in figma_reviewers:

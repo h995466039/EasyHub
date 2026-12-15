@@ -6,7 +6,7 @@ export function makeDraft(uid:number, original?:Entry):Draft {
     id:crypto.randomUUID(), uid, targetId:original?.id, time:Date.now(), step:0,
     kind, name:original?.name ?? '', version:original?.version ?? '1.0.0', desc:original?.desc ?? '',
     instructions:original?.instructions ?? '', tags:original?.tags.join(' ') ?? '',
-    area:original?businessArea(original):'办公协作',
+    area:original?businessArea(original):'综合办公',
     manifest:{environment:original?.manifest?.environment ?? '',access:original?.manifest?.access ?? '',fields:[...(original?.manifest?.fields ?? [])]},
     mode:original?.source.kind==='file'?'file':'url', url:original?.source.kind==='url'?original.source.url:'',
     file:original?.source.kind==='file'?original.source:undefined,

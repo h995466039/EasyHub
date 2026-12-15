@@ -30,29 +30,20 @@ export function teamIndex(personId?: string | null): number {
 }
 
 const domainAliases: Record<string, Domain> = {
-  技术研发: '技术研发',
-  研发部: '技术研发',
-  研发工具组: '研发工具组',
-  工具组: '研发工具组',
-  产品设计: '产品设计',
-  设计创意: '产品设计',
-  数据分析: '数据分析',
-  数据处理: '数据分析',
-  业务运营: '业务运营',
-  运营部: '业务运营',
-  财务部: '业务运营',
+  路由器维护部: '路由器维护部',
+  数据通信维护部: '路由器维护部',
+  维护系统部: '维护系统部',
+  DCN园区维护部: 'DCN园区维护部',
 }
 
 export function domainFromApi(name?: string | null): Domain {
-  return (name && domainAliases[name]) || '技术研发'
+  return (name && domainAliases[name]) || '路由器维护部'
 }
 
 export function areaForDomain(domain: Domain): Area {
-  if (domain === '产品设计') return '设计创意'
-  if (domain === '数据分析') return '数据处理'
-  if (domain === '业务运营') return '运营管理'
-  if (domain === '研发工具组') return '研发效能'
-  return '办公协作'
+  if (domain === 'DCN园区维护部') return '园区网络'
+  if (domain === '维护系统部') return '数据处理'
+  return '网络运维'
 }
 
 function kindFromApi(kind: string): Kind {
@@ -92,7 +83,7 @@ export function reviewFromApi(review: ApiReview): Review {
 }
 
 export function toEntry(card: ApiToolCard, uid: number): Entry {
-  const domain = domainFromApi(card.domain?.display_name || card.owner_department?.name)
+  const domain = domainFromApi(card.owner_department?.name || card.domain?.display_name)
   const audience = audienceFromApi(card.audience_mode)
   const sourceType = card.current_version?.source_type
   return {
@@ -191,7 +182,7 @@ export function toEntryFromBrief(
   uid: number,
   review: ApiMyReview,
 ): Entry {
-  const domain: Domain = '技术研发'
+  const domain: Domain = '路由器维护部'
   const entry: Entry = {
     id: brief.id,
     name: brief.name,

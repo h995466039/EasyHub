@@ -8,9 +8,9 @@ export type Permission = keyof typeof permissionNames
 export const policies = {
   staff: { name:'员工', permissions:['self.read'] },
   author: { name:'创作者', permissions:['tool.stats.own'] },
-  lead: { name:'团队负责人', permissions:['stats.department'] },
-  reviewer: { name:'域管理员', permissions:['release.review'] },
-  root: { name:'部门管理员', permissions:['release.review','directory.read','role.rename','audit.read'] },
+  lead: { name:'部长', permissions:['stats.department'] },
+  reviewer: { name:'审核员', permissions:['release.review'] },
+  root: { name:'部长', permissions:['release.review','directory.read','role.rename','audit.read'] },
 } as const satisfies Record<string,{name:string;permissions:Permission[]}>
 export type RoleId = keyof typeof policies
 export const roleIds = Object.keys(policies) as RoleId[]
@@ -19,12 +19,11 @@ export type Assignment = { id:string; uid:number; roleId:RoleId; scope:Scope }
 
 // Offline fixture: management assignments are independent of a member's home team.
 export const appointments: readonly Assignment[] = [
-  {id:'a01',uid:0,roleId:'lead',scope:'技术研发'},
-  {id:'a02',uid:0,roleId:'lead',scope:'研发工具组'},
-  {id:'a03',uid:5,roleId:'lead',scope:'技术研发'},
-  {id:'a04',uid:6,roleId:'lead',scope:'业务运营'},
-  {id:'a05',uid:8,roleId:'lead',scope:'数据分析'},
-  {id:'a06',uid:5,roleId:'reviewer',scope:'技术研发'},
+  {id:'a01',uid:0,roleId:'lead',scope:'路由器维护部'},
+  {id:'a03',uid:5,roleId:'lead',scope:'路由器维护部'},
+  {id:'a04',uid:6,roleId:'lead',scope:'维护系统部'},
+  {id:'a05',uid:8,roleId:'lead',scope:'DCN园区维护部'},
+  {id:'a06',uid:5,roleId:'reviewer',scope:'路由器维护部'},
   {id:'a07',uid:6,roleId:'root',scope:'全组织'},
   {id:'a08',uid:8,roleId:'root',scope:'全组织'},
 ]

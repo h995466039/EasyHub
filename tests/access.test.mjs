@@ -7,20 +7,20 @@ import { demoViews } from '../src/dashboard.ts'
 test('改名保留范围、工作台与审核权限，历史不回填',()=>{
   const original=initialDirectory()
   const impact=impactFor(appointments,'lead')
-  assert.equal(impact.departments,4)
-  assert.equal(impact.assignments.length,5)
-  const views=demoViews(0,'技术研发',true)
-  assert.equal(new Set(views.map(v=>v.id)).size,4)
+  assert.equal(impact.departments,3)
+  assert.equal(impact.assignments.length,4)
+  const views=demoViews(0,'路由器维护部',true)
+  assert.equal(new Set(views.map(v=>v.id)).size,3)
   const once=renameRole(original,6,'沈佳宁','lead',1,'  团队 Owner  ')
   const twice=renameRole(once,8,'王博文','lead',2,'业务负责人')
-  assert.deepEqual(twice.log.map(r=>[r.before,r.after]),[['团队 Owner','业务负责人'],['团队负责人','团队 Owner']])
+  assert.deepEqual(twice.log.map(r=>[r.before,r.after]),[['团队 Owner','业务负责人'],['部长','团队 Owner']])
   assert.equal(original.names.lead.revision,1)
-  assert.deepEqual(demoViews(0,'技术研发',true),views)
+  assert.deepEqual(demoViews(0,'路由器维护部',true),views)
   assert.deepEqual(impactFor(appointments,'lead'),impact)
-  const pending={author:1,status:'待审核',limited:true,domain:'技术研发'}
+  const pending={author:1,status:'待审核',limited:true,domain:'路由器维护部'}
   assert.equal(canReview(pending,0),false)
   assert.equal(canReview(pending,5),true)
-  assert.equal(canReview({...pending,domain:'业务运营'},5),false)
+  assert.equal(canReview({...pending,domain:'维护系统部'},5),false)
 })
 test('Unicode 长度、控制字符、大小写和全角归一化重名',()=>{
   const dir=renameRole(initialDirectory(),6,'沈佳宁','lead',1,'团队 Owner')

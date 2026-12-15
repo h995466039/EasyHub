@@ -16,6 +16,11 @@ class DevLogin(StrictModel):
     access_code: str | None = None
 
 
+class LoginRequest(StrictModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
 class RoleRename(StrictModel):
     display_name: str
 

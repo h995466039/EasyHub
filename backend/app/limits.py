@@ -16,7 +16,7 @@ from starlette.requests import Request
 from .errors import ApiError, error_response
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-LOGIN_PATH = "/api/v1/auth/dev-login"
+LOGIN_PATHS = {"/api/v1/auth/dev-login", "/api/v1/auth/login"}
 
 
 class BodyLimitMiddleware(BaseHTTPMiddleware):
@@ -73,7 +73,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in {"/api/v1/auth/logout"}:
             return await call_next(request)
 
-        is_login = request.url.path == LOGIN_PATH
+        is_login = request.url.path in LOGIN_PATHS
         is_write = request.method in WRITE_METHODS
         if is_login:
             limit = settings.rate_limit_login_per_minute

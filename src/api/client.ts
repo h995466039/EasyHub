@@ -1,11 +1,16 @@
 import { apiBase, devPerson } from './config'
 import type {
+  ApiApproval,
+  ApiApprovalDetail,
+  ApiDepartment,
+  ApiDepartmentMember,
   ApiDownloadGrant,
   ApiFavoriteResult,
   ApiMe,
   ApiMyReview,
   ApiNotice,
   ApiPage,
+  ApiRankingResponse,
   ApiReview,
   ApiToolCard,
   ApiToolDetail,
@@ -100,6 +105,15 @@ async function rawRequest<T>(path: string, options: RequestOptions = {}): Promis
   if (!response.ok) throw parseError(response.status, text)
   if (!text) return undefined as T
   return JSON.parse(text) as T
+}
+
+export async function loginUsername(username: string, password: string): Promise<void> {
+  const name = username.trim()
+  await rawRequest('/auth/login', {
+    method: 'POST',
+    body: { username: name, password },
+  })
+  sessionReady = true
 }
 
 export async function loginDev(person = devPerson, accessCode = ''): Promise<void> {
@@ -209,6 +223,75 @@ export const removeReview = (toolId: string, etag: string) =>
     method: 'DELETE',
     headers: { 'If-Match': etag },
   })
+
+export type RankingQuery = {
+  entity?: 'tool' | 'person' | 'department'
+  metric?: string
+  period_mode?: 'current' | 'period'
+  domain_id?: string
+  department_id?: string
+  limit?: number
+}
+
+export const getRankings = (query: RankingQuery = {}) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value))
+  }
+  const suffix = params.toString()
+  return request<ApiRankingResponse>(`/rankings${suffix ? `?${suffix}` : ''}`)
+}
+
+export const listDepartments = () =>
+  request<ApiPage<ApiDepartment>>('/departments')
+
+export const listDepartmentMembers = (
+  departmentId: string,
+  assignmentId: string,
+  includeDescendants = false,
+) =>
+  request<ApiPage<ApiDepartmentMember>>(
+    `/departments/${encodeURIComponent(departmentId)}/members?limit=100&include_descendants=${includeDescendants ? 'true' : 'false'}`,
+    { headers: { 'X-Assignment-Id': assignmentId } },
+  )
+
+export const createDepartment = (
+  parentId: string,
+  name: string,
+  code: string,
+  assignmentId: string,
+) =>
+  request<ApiDepartment>('/departments', {
+    method: 'POST',
+    body: { parent_id: parentId, name, code },
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const listApprovals = (assignmentId: string, state = 'OPEN') =>
+  request<ApiPage<ApiApproval> & { total?: number }>(`/approvals?state=${encodeURIComponent(state)}&limit=100`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const getApproval = (approvalId: string, assignmentId: string) =>
+  request<ApiApprovalDetail>(`/approvals/${encodeURIComponent(approvalId)}`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const decideApproval = (
+  approvalId: string,
+  assignmentId: string,
+  etag: string,
+  decision: 'approve' | 'return',
+  reason: string,
+) =>
+  request<{ id: string; state: string; tool_id: string }>(
+    `/approvals/${encodeURIComponent(approvalId)}/decision`,
+    {
+      method: 'POST',
+      body: { decision, reason: reason.trim() || undefined },
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
 
 export type DownloadResult = { blob: Blob; filename: string }
 

@@ -12,7 +12,7 @@
 
 ## 0. 已部署测试环境
 
-- 公网：<http://47.100.94.128/easyhub/>（页面登录：演示账号 + 访问码，后续替换公司 SSO）
+- 公网：<http://47.100.94.128/easyhub/>（页面登录：预置账号 + 密码，后续替换公司 SSO）
 - 架构：Nginx 子路径 → FastAPI systemd（127.0.0.1:8000，1 worker）→ MySQL 8.0.46 / Redis 7
 - 前端：`dist-deploy` 单文件，API base `/easyhub/api/v1`
 - 这是测试/演示部署（HTTP + 页面演示登录），**不是生产 SSO**；生产安全边界见 §8。
@@ -35,7 +35,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 - API 基址：`http://127.0.0.1:8000/api/v1`
 - Swagger：<http://127.0.0.1:8000/docs>
-- OpenAPI 3.1：`/api/v1/openapi.json`，仓库内另存 [openapi.json](./openapi.json)（78 条路径）
+- OpenAPI 3.1：`/api/v1/openapi.json`，仓库内另存 [openapi.json](./openapi.json)（79 条路径）
 - 健康检查：`GET /api/v1/health`
 
 首次启动自动建表并写入演示夹具：
@@ -58,51 +58,67 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 ## 2. 本地身份与夹具账号
 
-生产由同源网关完成企业 SSO。本地试点提供：
+组织背景：部门树根节点为 **数据通信维护部**，下设 **路由器维护部**、**维护系统部**、**DCN园区维护部** 三个子部门（其他部门后续由管理员在系统管理中新增）。每个部门的负责人角色统一称为 **部长**（角色显示名相同，权限与范围由部门层级/任职 scope 区分：根部门为 ROOT，子部门为 DEPARTMENT）；每名员工挂在一个主属部门下。
+
+页面登录使用预置账号 + 密码，不开放自助注册：
 
 ```http
-POST /api/v1/auth/dev-login
+POST /api/v1/auth/login
 Content-Type: application/json
 
+{"username": "linlan", "password": "EasyHub@123"}
+```
+
+成功后返回 `HttpOnly` 会话 Cookie（`easyhub_session`），并在 `GET /api/v1/auth/session`、`GET /api/v1/me` 中返回员工与视角。所有预置账号的初始密码均为 `EasyHub@123`（生产必须修改或替换为公司 SSO）。
+
+本地测试/脚本仍可使用开发登录（仅在 `EASYHUB_DEV_MODE=true` 时开放）：
+
+```json
+POST /api/v1/auth/dev-login
 {"person_id": "p_zhou"}
 ```
 
-成功后返回 `HttpOnly` 会话 Cookie（`easyhub_session`），并在 `GET /api/v1/auth/session`、`GET /api/v1/me` 中返回员工与视角。`EASYHUB_DEV_MODE=false` 时该入口返回 404。
+本地开发也可在请求头携带 `X-Dev-Person: p_zhou`（仅 dev 模式）。**dev-login 与 X-Dev-Person 不是生产登录方案。**
 
-本地开发也可在请求头携带 `X-Dev-Person: p_zhou`（仅 dev 模式），便于 curl / 脚本联调。**两种方式都不是生产登录方案。**
+### 2.1 预置账号与人员
 
-### 2.1 示例人员
+> 完整账号、密码与角色权限矩阵见 [`../ACCOUNTS.md`](../ACCOUNTS.md)。
 
-| `person_id` | 姓名 | 主属 | 关键任职 |
-|---|---|---|---|
-| `p_lin` | 林岚 | 研发部 | 员工 + 创作者；`t_sheet`、`t_report`、`t_code` 作者 |
-| `p_zhou` | 周禾 | 运营部 | 员工 + 团队负责人（运营部） |
-| `p_wang` | 王博文 | 财务部 | 员工；未获任何指定共享，用于隔离对照 |
-| `p_chen` | 陈子航 | 工具组 | 域管理员（研发部及下级） |
-| `p_xu` | 许欣然 | 运营部 | 域管理员（全组织） |
-| `p_shen` | 沈佳宁 | 研发部 | 部门管理员（全组织） |
-| `p_liang` | 梁晨 | 研发部 | 团队负责人（研发部及下级 + 运营部，兼任两个范围） |
-| `p_sun` | 孙悦 | 运营部 | 员工；`t_excel`、`t_pdf` 作者 |
-| `p_zhao` | 赵敏 | 财务部 | 平台运营 |
-| `p_qi` | 齐远 | 工具组 | 员工；`t_json`、`t_log` 作者 |
-| `p_he` | 何川 | 研发部 | 应用负责人（`app_1`） |
-| `p_new` | 新同事 | 未分配 | 用于验证待分配页与禁止投稿 |
+| `person_id` | 账号 | 姓名 | 主属 | 关键任职 |
+|---|---|---|---|---|
+| `p_shen` | `shenjianing` | 沈佳宁 | 数据通信维护部（根部门） | 部长（ROOT，全部门管理） |
+| `p_liang` | `liangchen` | 梁晨 | 路由器维护部 | 部长（路由器维护部） |
+| `p_zhou` | `zhouhe` | 周禾 | 维护系统部 | 部长（维护系统部） |
+| `p_wang` | `wangbowen` | 王博文 | DCN园区维护部 | 部长（DCN园区维护部） |
+| `p_chen` | `chenzihang` | 陈子航 | 路由器维护部 | 审核员（路由器维护部） |
+| `p_xu` | `xuxinran` | 许欣然 | 维护系统部 | 审核员（数据通信维护部） |
+| `p_lin` | `linlan` | 林岚 | 路由器维护部 | 员工 + 创作者；`t_sheet`、`t_report`、`t_code` 作者 |
+| `p_he` | `hechuan` | 何川 | 路由器维护部 | 应用负责人（`app_1`） |
+| `p_zhao` | `zhaomin` | 赵敏 | 数据通信维护部（根部门） | 平台运营 |
+| `p_sun` | `sunyue` | 孙悦 | 维护系统部 | 员工；`t_excel`、`t_pdf` 作者 |
+| `p_qi` | `qiyuan` | 齐远 | 路由器维护部 | 员工；`t_json`、`t_log` 作者 |
+| `p_r1`~`p_r3` | `zhangwei` / `lina` / `wangqiang` | 张伟 / 李娜 / 王强 | 路由器维护部 | 员工 |
+| `p_s1`~`p_s3` | `liuyang` / `chenjing` / `yangfan` | 刘洋 / 陈静 / 杨帆 | 维护系统部 | 员工 |
+| `p_d1`~`p_d3` | `wulei` / `zhouting` / `xutao` | 吴磊 / 周婷 / 徐涛 | DCN园区维护部 | 员工 |
+| `p_new` | `xintongshi` | 新同事 | 路由器维护部 | 员工（待分配校验由测试动态创建未分配员工） |
 
-任职 ID：`a_self_<person_id>`（个人）、`a_lin_creator`、`a_zhou_ops`、`a_liang_dev`、`a_liang_ops`、`a_chen_review`、`a_xu_review`、`a_shen_admin`、`a_zhao_platform`、`a_he_app`。
+任职 ID：`a_self_<person_id>`（个人）、`a_lin_creator`、`a_zhou_ops`、`a_liang_dev`、`a_wang_dcn`、`a_chen_review`、`a_xu_review`、`a_shen_admin`、`a_zhao_platform`、`a_he_app`。
+
+部门树（`GET /api/v1/departments`）：`dep_root` 数据通信维护部 → `dep_dev` 路由器维护部、`dep_ops` 维护系统部、`dep_fin` DCN园区维护部。管理员可在「系统管理」通过 `POST /api/v1/departments` 继续新增子部门。
 
 ### 2.2 示例工具
 
 | `tool_id` | 名称 | 类型 | 作者 / 所属 | 受众 |
 |---|---|---|---|---|
-| `t_sheet` | 表格合并助手 | UTILITY | 林岚 / 研发部 | 指定研发部 + 运营部，含文件 `v_12` |
-| `t_report` | 智能周报助手 | SKILL | 林岚 / 研发部 | 仅研发部，HTTPS 外链 |
-| `t_json` | JSON 格式化 | UTILITY | 齐远 / 工具组 | 工具组及下级 |
-| `t_excel` | Excel 批量处理 | SCRIPT | 孙悦 / 运营部 | 仅运营部 |
-| `t_figma` | Figma MCP | MCP | 梁晨 / 研发部 | 全组织，5 条评价（均分 4.6） |
-| `t_code` | 代码审查助手 | SKILL | 林岚 / 研发部 | 仅研发部，含一条退回草稿 |
-| `t_pdf`、`t_log` | PDF 工具箱、日志整理脚本 | UTILITY / SCRIPT | 运营部、工具组 | 仅本部门 |
-| `t_pending` | 报表自动推送 | SCRIPT | 孙悦 / 运营部 | 待审批（跨部门），审批任务 `ap_19` |
-| `t_draft` | 门店数据清洗 | UTILITY | 林岚 / 研发部 | 本人草稿 |
+| `t_sheet` | 表格合并助手 | UTILITY | 林岚 / 路由器维护部 | 指定路由器维护部 + 维护系统部，含文件 `v_12` |
+| `t_report` | 智能周报助手 | SKILL | 林岚 / 路由器维护部 | 仅路由器维护部，HTTPS 外链 |
+| `t_json` | JSON 格式化 | UTILITY | 齐远 / 路由器维护部 | 仅路由器维护部 |
+| `t_excel` | Excel 批量处理 | SCRIPT | 孙悦 / 维护系统部 | 仅维护系统部 |
+| `t_figma` | 网管拓扑 MCP | MCP | 梁晨 / 路由器维护部 | 全部门，5 条评价（均分 4.6） |
+| `t_code` | 配置核查助手 | SKILL | 林岚 / 路由器维护部 | 仅路由器维护部，含一条退回草稿 |
+| `t_pdf`、`t_log` | PDF 工具箱、日志整理脚本 | UTILITY / SCRIPT | 维护系统部、路由器维护部 | 仅本部门 |
+| `t_pending` | 报表自动推送 | SCRIPT | 孙悦 / 维护系统部 | 待审批（跨部门），审批任务 `ap_19` |
+| `t_draft` | 站点数据清洗 | UTILITY | 林岚 / 路由器维护部 | 本人草稿 |
 
 夹具包含两次 `/ 三人` 下载、收藏、评价、首次使用与 `v1` 积分账本，使驾驶舱、趋势、排行和账本都有可核对数据。
 
@@ -179,11 +195,11 @@ X-App-Key: eh_demo_app_key_1
 
 ## 4. 已实现接口
 
-`/api/v1` 下 78 条路径，全部出现在 OpenAPI 中。按《前端接口文档》章节：
+`/api/v1` 下 79 条路径，全部出现在 OpenAPI 中。按《前端接口文档》章节：
 
 | 文档章节 | 接口 |
 |---|---|
-| §3 登录上下文 | `GET /me`、`GET /me/views`，另有 `POST /auth/dev-login`、`POST /auth/logout`、`GET /auth/session` |
+| §3 登录上下文 | `GET /me`、`GET /me/views`，另有 `POST /auth/login`、`POST /auth/dev-login`、`POST /auth/logout`、`GET /auth/session` |
 | §4.1 工具集市 | `GET /tools`（`q/kind/domain_id/owner_dept_id/sort/author_id/tag/min_rating/limited_only/include_facets/cursor/limit`） |
 | §4.2 领域 | `GET/POST /domains`、`PATCH /domains/{id}`、`PUT /domains/order`、`POST /domains/{id}/migration-preview`、`POST /domains/{id}/migrate-and-delete` |
 | §5 驾驶舱/统计 | `GET /dashboards/{template_key}`（personal/creator/department/organization/operations/platform/application）、`GET /statistics`、`GET /me/contributions` |
@@ -225,9 +241,10 @@ python -m pytest
 python scripts\smoke_flow.py
 ```
 
-当前 **65 个 pytest** 用例，覆盖：
+当前 **69 个 pytest** 用例，覆盖：
 
-- 身份、主属、待分配、财务部隔离、OWNER_TREE、分面/排序/游标绑定
+- 预置账号密码登录（含错误密码/无注册入口/非 dev 模式可用）与全角色/全部门夹具覆盖
+- 身份、主属、待分配、部门隔离（DCN园区维护部对照）、OWNER_TREE、分面/排序/游标绑定
 - 下载计数一次、过期、他人引用、外链拒绝、下架撤回
 - 收藏幂等与冲销、评价 5→4→3→撤销、自评禁止、`If-Match` 428
 - 建稿→附件→预览→提交→独立审核→上架、退回必须原因、重复终态
@@ -252,7 +269,7 @@ python -m e2e.run_e2e CAT DASH        # 只跑集市/驾驶舱能力子集
 
 - 自动在 `127.0.0.1:8031` 启动一次性 SQLite 服务，运行完自动停止。
 - 报告：`e2e/report/report.html`、`report.md`、`report.json`；每个用例一张 Swagger 响应截图。
-- 覆盖率：**76/90 个 Swagger 操作**被真实点击（原有 76 个全覆盖）；新增的 14 个开放平台操作由 `tests/test_applications.py` 覆盖。下载用例点击 “Download file” 并校验落盘文件 SHA-256/大小。
+- 覆盖率：**77/91 个 Swagger 操作**被真实点击（原有 76 个全覆盖）；新增的 14 个开放平台操作由 `tests/test_applications.py` 覆盖。下载用例点击 “Download file” 并校验落盘文件 SHA-256/大小。
 - 最终结果：**32/32 通过**，非预期控制台错误 0，页面错误 0，请求失败 0；13 条控制台 4xx 均为负向用例的预期响应。
 
 报告里同时记录了本轮浏览器测试发现并修复的两个边界缺陷（`read-all` 非法 `through` 的 500、审计 `from` 参数被忽略）。
@@ -357,7 +374,7 @@ backend/
 4. **多实例与队列**：幂等占位、行锁已可跨 worker 生效；Redis 已接共享缓存和全局失效。限流仍是每进程内存，通知/搜索索引/统计投影尚未拆成 outbox/后台消费者。
 5. **应用工作台/请求日志**：`ApplicationGrant`、应用密钥轮换、授权/撤销、应用侧工具浏览/版本/下载、`AppRequestLog` 已实现；应用工作台的请求量/成功率/P95 已接日志。仍缺配额/限流、委托用户全链路、应用请求异常队列。
 6. **MCP**：实现了 `initialize`、`tools/list`、`tools/call` 与 7 个只读工具，但没有完整的会话管理、SSE/Streamable 分块、协议版本协商细分；鉴权沿用浏览器会话，生产需增加应用密钥 + 委托用户与能力范围校验。
-7. **前端未接线**：按文档现状保留本机 Demo；本后端已开启 `5173/4173` CORS，接入时按 §1.2 的幂等键、`X-Assignment-Id`、`If-Match` 改造请求层。
+7. **前端部分接线**：API 模式已接登录、集市、详情、收藏、评价、下载、我的空间、通知与审核中心（列表/详情/通过/退回）；驾驶舱、排行榜、发布表单、系统管理仍需接入。
 8. **未覆盖的预留能力**：前端应用管理页、CLI/Webhook、月度封账、多人贡献分配等属 P1/P2，不在本轮。
 9. **指标细节**：当前为试点口径；组织时区、近 N 天是否含当天、迟到窗口、低样本阈值、积分版本已集中到配置/常量，待业务签字后固化。
 
@@ -390,9 +407,9 @@ powershell -ExecutionPolicy Bypass -File .\deploy\install-api-task.ps1 -EnvFile 
 ## 9. 联调示例
 
 ```powershell
-# 1. 登录
-curl -c cookies.txt -X POST http://127.0.0.1:8000/api/v1/auth/dev-login ^
-  -H "Content-Type: application/json" -d "{\"person_id\":\"p_zhou\"}"
+# 1. 登录（预置账号；所有演示账号初始密码见 §2）
+curl -c cookies.txt -X POST http://127.0.0.1:8000/api/v1/auth/login ^
+  -H "Content-Type: application/json" -d "{\"username\":\"zhouhe\",\"password\":\"EasyHub@123\"}"
 
 # 2. 集市检索（按个人主属受众过滤）
 curl -b cookies.txt "http://127.0.0.1:8000/api/v1/tools?q=%E8%A1%A8%E6%A0%BC&include_facets=true"

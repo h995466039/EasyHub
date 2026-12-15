@@ -2,25 +2,25 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isVisible, canReview, contributors, points, sorted, safeUrl, score } from '../src/model.ts'
 
-const employee = { role: '员工', domain: '技术研发' }
-const admin = { role: '部门管理员', domain: '产品设计' }
+const employee = { role: '员工', domain: '路由器维护部' }
+const admin = { role: '部长', domain: '维护系统部' }
 const make = (props = {}) => ({
-  id: 'test', status: '已上架', domain: '技术研发', limited: true, author: 0,
+  id: 'test', status: '已上架', domain: '路由器维护部', limited: true, author: 0,
   base: { rating: 0, votes: 0, uses: 0, saves: 0 }, users: [], savers: [], reviews: [], ...props,
 })
 test('可见性先于领域筛选，未通过的资源不进入集市', () => {
-  const other = { ...employee, domain: '产品设计' }
+  const other = { ...employee, domain: '维护系统部' }
   assert.ok(isVisible(make(), employee))
   assert.ok(!isVisible(make(), admin))
   assert.ok(!isVisible(make(), other))
   assert.ok(isVisible(make({limited:false}), other))
   for (const status of ['已归档','待审核','已退回']) assert.ok(!isVisible(make({status}), admin))
 })
-test('域管理员审批范围有限，作者无法自审', () => {
+test('审核员审批范围有限，作者无法自审', () => {
   const pending = make({status:'待审核'})
   assert.ok(canReview(pending, 5))
   assert.ok(!canReview({...pending,author:5}, 5))
-  assert.ok(!canReview({...pending,domain:'产品设计'}, 5))
+  assert.ok(!canReview({...pending,domain:'维护系统部'}, 5))
   assert.ok(!canReview({...pending,limited:false}, 5))
   assert.ok(canReview({...pending,limited:false}, 6))
   assert.ok(!canReview(make(), 6))
@@ -37,7 +37,7 @@ test('评价、撤销收藏和不同排序反映实际贡献变化', () => {
   assert.equal(points(a),20)
   assert.deepEqual(contributors([a,b,make()]),[{uid:0,value:40},{uid:1,value:20}])
 })
-test('下载和访问不产生有效使用积分，按独立有效复用计分',()=>{
+test('下载和访问不产生有效使用积分，按独立有效复用计分', () => {
   const item=make()
   item.users.push(1,2)
   assert.equal(points(item),20)
@@ -48,7 +48,7 @@ test('下载和访问不产生有效使用积分，按独立有效复用计分',
   item.reviews[0].score=3
   assert.equal(points(item),21)
 })
-test('资源链接限定为 HTTPS',()=>{
+test('资源链接限定为 HTTPS', () => {
   assert.equal(safeUrl('https://example.org'),'https://example.org/')
   assert.equal(safeUrl('file:///example.txt'),'')
   assert.equal(safeUrl('文档'),'')

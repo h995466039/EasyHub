@@ -27,13 +27,13 @@ def test_role_rename_keeps_scope_and_audit(api):
         if view["template_key"] == "department"
     )
     assert department_view["display_name"] == "事业群负责人"
-    assert department_view["scope_label"] == "运营部"
+    assert department_view["scope_label"] == "维护系统部"
     assert "stats.department" in department_view["actions"]
 
     api.login("p_shen")
     audits = api.get("/audits", headers=ADMIN).json()["items"]
     rename_audit = next(item for item in audits if item["action"] == "role.renamed")
-    assert rename_audit["before"]["display_name"] == "团队负责人"
+    assert rename_audit["before"]["display_name"] == "部长"
     assert rename_audit["after"]["display_name"] == "事业群负责人"
 
 
@@ -142,7 +142,7 @@ def test_department_create_move_and_dependencies(api):
     assert moved.json()["path_ids"] == ["dep_root", "dep_ops", department["id"]]
 
     blocked = api.post(
-        "/departments/dep_tools/deactivate",
+        "/departments/dep_dev/deactivate",
         headers={**ADMIN, "If-Match": etag(1)},
         json={"reason": "尝试停用"},
     )
@@ -177,8 +177,8 @@ def test_membership_transfer_with_decisions(api):
     )
     assert preview_response.status_code == 200, preview_response.text
     preview = preview_response.json()
-    assert preview["from_department"]["name"] == "运营部"
-    assert preview["to_department"]["name"] == "研发部"
+    assert preview["from_department"]["name"] == "维护系统部"
+    assert preview["to_department"]["name"] == "路由器维护部"
     kinds = {item["kind"] for item in preview["items"]}
     assert "ASSIGNMENT" in kinds
     decisions = [
@@ -211,7 +211,7 @@ def test_membership_transfer_with_decisions(api):
     me = api.get("/me").json()
     assert me["department"]["id"] == "dep_dev"
     views = api.get("/me/views").json()["items"]
-    assert any(view["scope_label"] == "运营部" for view in views)
+    assert any(view["scope_label"] == "维护系统部" for view in views)
 
 
 def test_assignments_listing_and_last_admin_path(api):

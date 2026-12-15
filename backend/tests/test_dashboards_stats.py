@@ -46,12 +46,12 @@ def test_department_dashboard_directions(api):
     assert metrics["effective_runs"]["value"] == 5
     assert metrics["active_users"]["value"] == 2
     assert metrics["adopted_tools"]["value"] == 2
-    assert metrics["coverage"]["value"] == 0.6667
+    assert metrics["coverage"]["value"] == 0.3333
     assert metrics["downloads"]["value"] == 3
     assert metrics["downloaders"]["value"] == 2
     assert metrics["contribution"]["value"] is None
     assert metrics["cross_dept_rate"]["data_status"] == "not_applicable"
-    assert consumer["scope"]["label"] == "运营部"
+    assert consumer["scope"]["label"] == "维护系统部"
 
     provider = api.get(
         "/dashboards/department?direction=provider",

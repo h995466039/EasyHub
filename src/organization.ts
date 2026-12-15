@@ -6,7 +6,7 @@ export type TeamNode={name:string;code:string;parent:string}
 export type Organization={nodes:TeamNode[];memberships:string[];history:{at:number;actor:string;text:string}[]}
 export type OrgChange={kind:'add'|'move'|'transfer';name:string;code:string;uid:number;target:string}
 export function initialOrg(members:Member[]):Organization {
-  return {nodes:domains.map((name,i)=>({name,code:['DEV','DES','DATA','OPS','TOOLS'][i],parent:parents[name] ?? root})),
+  return {nodes:domains.map((name,i)=>({name,code:['ROUTER','SYS','DCN'][i],parent:parents[name] ?? root})),
     memberships:members.map(m=>m.domain),history:[]}
 }
 

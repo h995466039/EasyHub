@@ -57,7 +57,7 @@ def auth_01(d: SwaggerDriver) -> None:
     me = d.execute("GET", "/api/v1/me", label="读取当前员工")
     assert me.data["display_name"] == "周禾"
     assert me.data["status"] == "ACTIVE"
-    assert me.data["department"]["name"] == "运营部"
+    assert me.data["department"]["name"] == "维护系统部"
     assert me.data["organization"]["time_zone"] == "Asia/Shanghai"
     assert me.data["upload_policy"]["max_bytes"] > 0
     views = d.execute("GET", "/api/v1/me/views", label="读取可用视角")
@@ -66,7 +66,7 @@ def auth_01(d: SwaggerDriver) -> None:
     department = next(
         view for view in views.data["items"] if view["template_key"] == "department"
     )
-    assert department["scope_label"] == "运营部"
+    assert department["scope_label"] == "维护系统部"
     assert "stats.department" in department["actions"]
 
 
@@ -168,7 +168,7 @@ def cat_02(d: SwaggerDriver) -> None:
 def cat_03(d: SwaggerDriver) -> None:
     _reset(d)
     d.login("p_wang")
-    listing = d.execute("GET", "/api/v1/tools", label="财务部查看集市")
+    listing = d.execute("GET", "/api/v1/tools", label="DCN园区维护部查看集市")
     assert listing.data["total"] == 1, listing.text
     assert listing.data["items"][0]["id"] == "t_figma"
     missing = d.execute(
@@ -176,14 +176,14 @@ def cat_03(d: SwaggerDriver) -> None:
         "/api/v1/tools/{tool_id}",
         expected=404,
         params={"tool_id": "t_sheet"},
-        label="财务部访问受限工具深链",
+        label="DCN园区维护部访问受限工具深链",
     )
     assert _code(missing) == "NOT_FOUND"
     search = d.execute(
         "GET",
         "/api/v1/tools",
         params={"q": "表格", "limit": 100},
-        label="财务部搜索受限工具",
+        label="DCN园区维护部搜索受限工具",
     )
     assert search.data["total"] == 0
 
@@ -616,7 +616,7 @@ def org_01(d: SwaggerDriver) -> None:
         "GET",
         "/api/v1/departments/{department_id}/members",
         params={"department_id": "dep_dev"},
-        label="研发部成员",
+        label="路由器维护部成员",
     )
     assert "p_lin" in {
         item["person"]["id"] for item in members.data["items"]
@@ -736,7 +736,7 @@ def role_01(d: SwaggerDriver) -> None:
         view for view in views.data["items"] if view["template_key"] == "department"
     )
     assert department["display_name"] == "浏览器负责人"
-    assert department["scope_label"] == "运营部"
+    assert department["scope_label"] == "维护系统部"
     assert "stats.department" in department["actions"]
 
 
@@ -1068,8 +1068,8 @@ def org_03(d: SwaggerDriver) -> None:
     d.login("p_zhou")
     me = d.execute("GET", "/api/v1/me", label="调岗后读取主属")
     assert me.data["department"]["id"] == "dep_dev"
-    views = d.execute("GET", "/api/v1/me/views", label="调岗后保留运营部任职")
-    assert any(view["scope_label"] == "运营部" for view in views.data["items"])
+    views = d.execute("GET", "/api/v1/me/views", label="调岗后保留维护系统部任职")
+    assert any(view["scope_label"] == "维护系统部" for view in views.data["items"])
 
 
 def lif_02(d: SwaggerDriver) -> None:
@@ -1298,9 +1298,9 @@ CASES = [
     ("AUTH-01", "AUTH", "员工登录、会话与视角", "登录返回 200，Cookie 生效，返回个人与部门视角", auth_01),
     ("AUTH-02", "AUTH", "退出登录与未登录拒绝", "退出 204，未登录访问 /me 返回 401", auth_02),
     ("AUTH-03", "AUTH", "待分配人员禁止投稿", "/me 显示 UNASSIGNED，建稿返回 403", auth_03),
-    ("CAT-01", "CAT", "集市列表、分面、排序与搜索", "运营部可见 4 个工具，分面计数正确", cat_01),
+    ("CAT-01", "CAT", "集市列表、分面、排序与搜索", "维护系统部可见 4 个工具，分面计数正确", cat_01),
     ("CAT-02", "CAT", "工具详情、版本与评价样本", "详情统计、受众、ETag 与版本一致", cat_02),
-    ("CAT-03", "CAT", "财务部隔离与深链 404", "只看到全组织工具，受限工具无任何元数据泄露", cat_03),
+    ("CAT-03", "CAT", "DCN园区维护部隔离与深链 404", "只看到全组织工具，受限工具无任何元数据泄露", cat_03),
     ("CAT-04", "CAT", "外链型工具访问计数", "返回 HTTPS 入口并记录访问", cat_04),
     ("INT-01", "INT", "收藏幂等与取消", "重复收藏不反转，取消降到 1，再收藏恢复 2", int_01),
     ("INT-02", "INT", "评价改星、降星与撤销", "ONE 人一样本，5→4→3→撤销，均分随动", int_02),
@@ -1312,7 +1312,7 @@ CASES = [
     ("APV-01", "APV", "审核队列、预览、通过与否决权限", "独立审核人通过；无审核权负责人 403", apv_01),
     ("DWN-01", "DWN", "下载授权、真实文件下载与摘要校验", "点击下载文件，SHA-256/大小一致，计数 1", dwn_01),
     ("LIF-01", "LIF", "归档并退出集市", "归档 200，普通读者 404，列表消失", lif_01),
-    ("ORG-01", "ORG", "部门、成员、任职查询与主属建立", "目录可读，待分配人员变为财务部在职", org_01),
+    ("ORG-01", "ORG", "部门、成员、任职查询与主属建立", "目录可读，待分配人员变为DCN园区维护部在职", org_01),
     ("ORG-02", "ORG", "部门创建、改名、移动、停用", "路径更新为研发→运营，空节点可停用", org_02),
     ("ROLE-01", "ROLE", "角色改名影响预览与视角联动", "改名后原任职范围/动作不变，显示名更新", role_01),
     ("ROLE-02", "ROLE", "角色复制/策略/停用、任职授予/收回、审计", "全部 200/201，审计含改名与授权", role_02),
@@ -1321,8 +1321,8 @@ CASES = [
     ("DASH-02", "DASH", "部门、组织与运营驾驶舱", "内部应用 5 次/覆盖率 0.6667，运营有审批任务", dash_02),
     ("DASH-03", "DASH", "平台与应用驾驶舱", "平台指标正常，应用请求未接入", dash_03),
     ("STAT-01", "STAT", "统计口径、三类排行、积分规则与元数据", "分子=数值，口碑 4.6，部门低样本隐藏", stat_01),
-    ("ORG-03", "ORG", "调岗影响预览与执行", "主属改为研发部，运营部任职保留", org_03),
-    ("LIF-02", "LIF", "资产移交双确认与重新审批", "双方确认后才审批，归属切到研发部", lif_02),
+    ("ORG-03", "ORG", "调岗影响预览与执行", "主属改为路由器维护部，维护系统部任职保留", org_03),
+    ("LIF-02", "LIF", "资产移交双确认与重新审批", "双方确认后才审批，归属切到路由器维护部", lif_02),
     ("EVT-01", "EVT", "用量回传去重、冲突与受众", "201→200 duplicate→409→403", evt_01),
     ("MCP-01", "MCP", "MCP 初始化、工具列表与检索调用", "协议版本正确，检索返回表格合并助手", mcp_01),
     ("IDEM-01", "NEG", "幂等键重放与同键冲突", "同键同内容复用，同键异内容 409", idem_01),

@@ -8,19 +8,34 @@ def test_me_and_views(api):
     me = api.get("/me").json()
     assert me["display_name"] == "周禾"
     assert me["status"] == "ACTIVE"
-    assert me["department"]["name"] == "运营部"
+    assert me["department"]["name"] == "维护系统部"
     assert me["organization"]["time_zone"] == "Asia/Shanghai"
     assert me["upload_policy"]["max_bytes"] > 0
     views = api.get("/me/views").json()["items"]
     assert {view["template_key"] for view in views} == {"personal", "department"}
     department_view = next(view for view in views if view["template_key"] == "department")
-    assert department_view["scope_label"] == "运营部"
+    assert department_view["scope_label"] == "维护系统部"
     assert "stats.department" in department_view["actions"]
     assert department_view["components"]
 
 
-def test_unassigned_person_cannot_publish(api):
-    api.login("p_new")
+def test_unassigned_person_cannot_publish(api, app):
+    from app.models import Person
+
+    session = app.state.session_factory()
+    try:
+        session.add(
+            Person(
+                id="p_unassigned",
+                org_id="org_1",
+                display_name="待分配员工",
+                status="ACTIVE",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+    api.login("p_unassigned")
     me = api.get("/me").json()
     assert me["status"] == "UNASSIGNED"
     assert me["department"] is None
@@ -39,7 +54,7 @@ def test_finance_cannot_discover_shared_tool(api):
     assert api.get("/tools/t_sheet/reviews").status_code == 404
     assert api.get("/tools", params={"q": "表格"}).json()["total"] == 0
     assert api.get("/tools", params={"include_facets": "true"}).json()["facets"]["domains"] == [
-        {"id": "domain_design", "display_name": "设计创意", "count": 1}
+        {"id": "domain_design", "display_name": "园区网络", "count": 1}
     ]
 
 

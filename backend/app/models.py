@@ -67,6 +67,9 @@ class Department(Base):
 
 class Person(Base):
     __tablename__ = "persons"
+    __table_args__ = (
+        Index("uq_person_username", "org_id", "username", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("p"))
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
@@ -75,6 +78,8 @@ class Person(Base):
     # Stored status is the account state; UNASSIGNED is derived from memberships.
     status: Mapped[str] = mapped_column(String(16), default="ACTIVE")
     job_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
 
 

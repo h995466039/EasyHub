@@ -8,6 +8,13 @@ export type ApiPersonRef = {
 export type ApiDepartment = {
   id: string
   name: string
+  code?: string
+  parent_id?: string | null
+  path_ids?: string[]
+  status?: string
+  has_children?: boolean
+  revision?: number
+  etag?: string
 }
 
 export type ApiToolStats = {
@@ -104,19 +111,6 @@ export type ApiMe = {
   actions?: string[]
 }
 
-export type ApiView = {
-  assignment_id: string
-  role_id: string
-  display_name: string
-  template_key: string
-  scope_kind: string
-  scope_id: string
-  scope_label: string
-  components?: string[]
-  actions?: string[]
-  etag?: string
-}
-
 export type ApiFavoriteResult = { my_favorite: boolean; favorites: number }
 export type ApiDownloadGrant = {
   download_id: string
@@ -125,4 +119,99 @@ export type ApiDownloadGrant = {
   expires_at: string
   size_bytes?: number
   sha256?: string
+}
+
+export type ApiView = {
+  assignment_id: string
+  role_id: string
+  display_name: string
+  template_key: string
+  scope_kind: string
+  scope_id: string
+  scope_label: string
+  include_descendants?: boolean
+  components?: string[]
+  actions?: string[]
+  etag?: string
+}
+
+export type ApiDepartmentMember = {
+  person: ApiPersonRef
+  membership_id: string
+  department?: ApiDepartment | null
+  roles?: { assignment_id: string; role_id: string; display_name: string; scope_label: string }[]
+  valid_from?: string
+  valid_to?: string | null
+}
+
+export type ApiRankingTool = {
+  id: string
+  name: string
+  kind: string
+  icon_key?: string
+  summary?: string
+  domain?: { id: string; display_name: string } | null
+  owner_department?: { id: string; name: string } | null
+  review_count?: number
+  active_users?: number
+}
+
+export type ApiRankingEntry = {
+  rank?: number | null
+  value?: number | string | null
+  metric?: string
+  tool?: ApiRankingTool
+  person?: ApiPersonRef
+  department?: { id: string; name: string }
+  tool_count?: number
+  review_count?: number
+  active_users?: number
+  sample_size?: number | null
+  denominator?: number | null
+  data_status?: string
+}
+
+export type ApiRankingResponse = ApiPage<ApiRankingEntry> & {
+  entity: 'tool' | 'person' | 'department'
+  metric: string
+  from?: string | null
+  to?: string | null
+  as_of?: string
+  data_status?: string
+  definition?: string | { label?: string; text?: string } | null
+}
+
+export type ApiApproval = {
+  id: string
+  subject_type: string
+  tool_id: string
+  tool?: { id: string; name: string; kind: string } | null
+  version_id?: string | null
+  version?: { id: string; semver: string; state: string } | null
+  submitted_by?: ApiPersonRef | null
+  submitted_at?: string
+  scope?: { kind: string; id: string; label: string }
+  state: string
+  reason?: string | null
+  actions?: string[]
+  etag?: string
+}
+
+export type ApiApprovalDetail = ApiApproval & {
+  declaration?: {
+    name: string
+    summary: string
+    instructions: string
+    change_note: string
+    semver?: string | null
+    manifest?: Record<string, string>
+    source?: {
+      type: string
+      https_url?: string | null
+      artifact?: { id: string; filename: string; size_bytes: number; check_state: string } | null
+    }
+    audience?: { mode?: string; departments?: ApiDepartment[] }
+  }
+  reviewer?: ApiPersonRef
+  review_assignment?: { id: string; scope_label: string }
 }

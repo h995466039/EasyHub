@@ -4,9 +4,9 @@ import type { Organization } from './organization.ts'
 export const types = ['SKILL', 'MCP', '小工具', '脚本'] as const
 export type Kind = typeof types[number]
 export type Domain = string
-export const domains: Domain[] = ['技术研发', '产品设计', '数据分析', '业务运营', '研发工具组']
-export const parents: Partial<Record<Domain, Domain>> = Object.assign(Object.create(null), { 研发工具组: '技术研发' })
-export const areas = ['办公协作','研发效能','设计创意','数据处理','运营管理'] as const
+export const domains: Domain[] = ['路由器维护部', '维护系统部', 'DCN园区维护部']
+export const parents: Partial<Record<Domain, Domain>> = Object.assign(Object.create(null), {})
+export const areas = ['综合办公','网络运维','园区网络','数据处理','监控调度'] as const
 export type Area = string
 export type AreaItem = {id:Area; title:string; icon:number}
 export const audiences = {OWNER_ONLY:'仅本团队', OWNER_TREE:'本团队及下级', SELECTED:'指定团队', ORG:'全组织'} as const
@@ -52,8 +52,8 @@ export type Sort = typeof sorts[number]
 
 export function businessArea(e:Entry):Area {
   if (e.area) return e.area
-  const examples:Record<string,Area> = { magic:'办公协作',feishu:'办公协作',pdf:'办公协作',figma:'设计创意',image:'设计创意',pen:'设计创意',excel:'数据处理',database:'数据处理',chart:'运营管理' }
-  return examples[e.id] ?? '研发效能'
+  const examples:Record<string,Area> = { magic:'综合办公',feishu:'综合办公',pdf:'综合办公',pen:'综合办公',figma:'园区网络',image:'园区网络',excel:'数据处理',database:'数据处理',chart:'监控调度' }
+  return examples[e.id] ?? '网络运维'
 }
 export type Distribution = Pick<Entry,'domain'|'audience'|'targets'|'limited'>
 export function audienceOf(e:Distribution) { return e.audience ?? (e.limited?'OWNER_ONLY':'ORG') }

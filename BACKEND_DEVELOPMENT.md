@@ -19,7 +19,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 - Swagger：<http://127.0.0.1:8000/docs>
 - 健康：`GET /api/v1/health`
 - 就绪：`GET /api/v1/ready`（DB/缓存）
-- 开发登录：`POST /api/v1/auth/dev-login`，body `{"person_id":"p_lin"}`
+- 账号密码登录：`POST /api/v1/auth/login`，body `{"username":"linlan","password":"EasyHub@123"}`
+- 开发登录（仅 dev）：`POST /api/v1/auth/dev-login`，body `{"person_id":"p_lin"}`
 
 默认 `EASYHUB_DEV_MODE=true`、`EASYHUB_SEED_ON_START=true`，启动会自动建表并灌入演示数据。**生产必须关闭**。
 
@@ -47,7 +48,7 @@ python scripts\seed_scale.py ...    # 规模夹具
 python scripts\load_test.py ...     # 200 并发压测
 ```
 
-演示账号：`p_lin`（员工）、`p_zhou`（部门管理员）、`p_shen`（管理员）、`p_liang`（创作者）、`p_sun`（员工）。完整夹具见 `app/seed.py`。
+预置账号（初始密码 `EasyHub@123`）：`shenjianing` 沈佳宁（数据通信维护部部长）、`liangchen` 梁晨（路由器维护部部长）、`zhouhe` 周禾（维护系统部部长）、`wangbowen` 王博文（DCN园区维护部部长）、`chenzihang` 陈子航（路由器维护部审核员）、`xuxinran` 许欣然（部门审核员）、`linlan` 林岚（员工/创作者）、`hechuan` 何川（应用负责人）、`zhaomin` 赵敏（平台运营）等 21 个。所有员工挂在一个主属部门下，部门树为 数据通信维护部 → 路由器维护部 / 维护系统部 / DCN园区维护部。完整账号与夹具见 `app/seed.py` 和 [`backend/README.md`](./backend/README.md) §2.1。
 
 ---
 

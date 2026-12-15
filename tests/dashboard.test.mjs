@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { change, dayLabel, demoViews, sum, usageReport } from '../src/dashboard.ts'
 
 const tools = [
-  {id:'magic',author:1,domain:'技术研发'}, {id:'json',author:0,domain:'技术研发'},
-  {id:'figma',author:2,domain:'产品设计'}, {id:'offline',author:0,domain:'技术研发'}
+  {id:'magic',author:1,domain:'路由器维护部'}, {id:'json',author:0,domain:'路由器维护部'},
+  {id:'figma',author:2,domain:'维护系统部'}, {id:'offline',author:0,domain:'路由器维护部'}
 ]
-const [person,creator,dept,child] = demoViews(0,'技术研发',true)
+const [person,creator,dept] = demoViews(0,'路由器维护部',true)
 test('视角范围不依赖显示名，个人记录与作品分开',()=>{
   assert.equal(demoViews(2,'设计',false).length,1)
   const personal = usageReport(tools,0,person,'provider',7)
@@ -15,7 +15,6 @@ test('视角范围不依赖显示名，个人记录与作品分开',()=>{
   assert.deepEqual(own.active.map(r=>r.tool.id),['json'])
   assert.equal(own.pending,1)
   assert.equal(usageReport(tools,0,dept,'provider',7).active.length,2)
-  assert.equal(usageReport(tools,0,child,'provider',7).active.length,0)
   assert.equal(usageReport(tools,0,dept,'consumer',7).active.length,3)
 })
 test('图表、明细与期间合计一致，切换期间不改变同日记录',()=>{

@@ -106,7 +106,7 @@ def test_scope_label_follows_department_rename(api):
     renamed = api.patch(
         "/departments/dep_dev",
         headers={"X-Assignment-Id": "a_shen_admin", "If-Match": etag(1)},
-        json={"name": "研发中心"},
+        json={"name": "路由器维护中心"},
     )
     assert renamed.status_code == 200, renamed.text
 
@@ -116,7 +116,7 @@ def test_scope_label_follows_department_rename(api):
         for item in api.get("/me/views").json()["items"]
         if item["assignment_id"] == "a_chen_review"
     )
-    assert view["scope_label"] == "研发中心及下级"
+    assert view["scope_label"] == "路由器维护中心"
 
 
 def test_department_ranking_uses_correct_current_denominator(tmp_path):
@@ -160,7 +160,7 @@ def test_department_ranking_uses_correct_current_denominator(tmp_path):
         ops = next(
             item for item in coverage["items"] if item["department"]["id"] == "dep_ops"
         )
-        assert ops["value"] == 0.6667, coverage
+        assert ops["value"] == 0.3333, coverage
         assert ops["sample_size"] >= 2
 
 
