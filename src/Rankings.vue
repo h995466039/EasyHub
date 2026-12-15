@@ -100,6 +100,7 @@ function itemSubtitle(item: ApiRankingEntry) {
 async function load() {
   loading.value = true
   error.value = ''
+  items.value = []
   try {
     const response = await getRankings({
       entity: entity.value,

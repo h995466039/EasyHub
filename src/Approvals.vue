@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { Check, Inbox, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-vue-next'
-import { apiReviewerView, toast } from './store'
+import { apiReviewerView, loadApi, toast } from './store'
 import { decideApproval, getApproval, listApprovals } from './api/client'
 import type { ApiApproval, ApiApprovalDetail } from './api/types'
 
@@ -67,6 +67,7 @@ async function decide(decision: 'approve' | 'return') {
     selected.value = null
     reason.value = ''
     await refresh()
+    await loadApi()
     return result
   } catch (err) {
     toast(err instanceof Error ? err.message : '审批操作失败')

@@ -23,10 +23,29 @@ const personIndex: Record<string, number> = {
   p_wang: 8,
   p_liang: 9,
 }
+const dynamicPersonIndex = new Map<string, number>()
 
-export function teamIndex(personId?: string | null): number {
-  if (personId && personId in personIndex) return personIndex[personId]
-  return 0
+export function teamIndex(personId?: string | null, displayName?: string | null): number {
+  if (!personId) return 0
+  if (personId in personIndex) {
+    const index = personIndex[personId]
+    if (displayName && team[index]) team[index].name = displayName
+    return index
+  }
+  let index = dynamicPersonIndex.get(personId)
+  if (index === undefined) {
+    index = team.length
+    dynamicPersonIndex.set(personId, index)
+    const face = team[0]?.face || ''
+    team.push({
+      name: displayName || personId,
+      domain: team[0]?.domain || '路由器维护部',
+      face,
+    })
+  } else if (displayName) {
+    team[index].name = displayName
+  }
+  return index
 }
 
 const domainAliases: Record<string, Domain> = {
@@ -66,7 +85,7 @@ function audienceFromApi(mode?: string): Audience {
 }
 
 export function syncPerson(person: ApiMe): number {
-  const index = teamIndex(person.id)
+  const index = teamIndex(person.id, person.display_name)
   const member = team[index]
   if (member && person.display_name) member.name = person.display_name
   if (member && person.department?.name) member.domain = domainFromApi(person.department.name)
@@ -75,7 +94,7 @@ export function syncPerson(person: ApiMe): number {
 
 export function reviewFromApi(review: ApiReview): Review {
   return {
-    uid: teamIndex(review.author?.id),
+    uid: teamIndex(review.author?.id, review.author?.display_name),
     score: review.score,
     text: review.text,
     time: Date.parse(review.updated_at || '') || Date.now(),
@@ -93,7 +112,7 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
     desc: card.summary || '',
     icon: card.icon_key || 'modules',
     tags: card.tags || [],
-    author: teamIndex(card.creator?.id),
+    author: teamIndex(card.creator?.id, card.creator?.display_name),
     domain,
     limited: audience !== 'ORG',
     time: Date.parse(card.updated_at || '') || Date.now(),
@@ -164,9 +183,10 @@ export function applyDetail(entry: Entry, detail: ApiToolDetail): Entry {
     myReviewEtag: detail.my_review?.etag || entry.api?.myReviewEtag,
   }
   if (detail.my_review) {
+    const myIndex = teamIndex(detail.my_review?.author?.id, detail.my_review?.author?.display_name)
     entry.reviews = [
       reviewFromApi(detail.my_review),
-      ...entry.reviews.filter((review) => review.uid !== teamIndex(detail.my_review?.author?.id)),
+      ...entry.reviews.filter((review) => review.uid !== myIndex),
     ]
   }
   return entry

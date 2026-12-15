@@ -1,0 +1,134 @@
+{
+  "generated_at": "2026-12-16T01:29:46",
+  "frontend_url": "http://127.0.0.1:5173",
+  "backend_url": "http://127.0.0.1:8000",
+  "browser": "158.0.8127.109",
+  "playwright": "1.66.0",
+  "summary": {
+    "cases": 7,
+    "passed": 7,
+    "failed": 0,
+    "steps": 26
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "request_failures": [],
+  "cases": [
+    {
+      "id": "FE-01",
+      "name": "登录页/错误密码/登录成功",
+      "status": "PASS",
+      "duration_ms": 1513,
+      "steps": [
+        "打开登录页，看到账号/密码表单",
+        "确认无注册入口",
+        "错误密码返回 401 并显示『账号或密码错误』",
+        "根部门部长登录成功进入工具集市"
+      ],
+      "screenshots": [
+        "01-login-error.png",
+        "02-login-success-market.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-02",
+      "name": "员工集市/详情/收藏/下载/评价/我的空间",
+      "status": "PASS",
+      "duration_ms": 2993,
+      "steps": [
+        "林岚（员工+创作者）登录：可见导航为集市/排行榜/我的空间，无审核中心/系统管理",
+        "集市搜索『表格』命中『表格合并助手』",
+        "打开详情，展示说明与接入信息",
+        "真实下载附件成功：表格合并助手.zip（144 字节）",
+        "收藏同事发布工具，按钮状态变为『已收藏』",
+        "提交 5 星评价并保存成功",
+        "刷新页面后会话保持，仍停留在 API 模式",
+        "我的空间 → 我的评价列表出现『网管拓扑 MCP』"
+      ],
+      "screenshots": [
+        "03-employee-market.png",
+        "04-tool-detail-favorited.png",
+        "05-workspace-my-reviews.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-03",
+      "name": "API 模式排行榜（工具/贡献者/部门）",
+      "status": "PASS",
+      "duration_ms": 1294,
+      "steps": [
+        "打开 API 模式排行榜，工具榜加载真实数据",
+        "切换贡献者榜，出现贡献者排行",
+        "切换部门榜 + 有效使用覆盖率指标，展示部门数据/低样本隐藏状态"
+      ],
+      "screenshots": [
+        "06-rankings-tools-or-person.png",
+        "07-rankings-departments.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-04",
+      "name": "审核中心列表/详情/通过上架",
+      "status": "PASS",
+      "duration_ms": 1395,
+      "steps": [
+        "许欣然（数据通信维护部审核员，ROOT 范围）登录：导航出现审核中心与系统管理",
+        "审核中心出现待审任务『报表自动推送』",
+        "打开审批详情，展示申报、来源与受众范围",
+        "点击『通过并上架』成功，待审列表清空",
+        "通过后工具进入集市，搜索『报表自动推送』可见"
+      ],
+      "screenshots": [
+        "08-approval-detail.png",
+        "09-approved-tool-in-market.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-05",
+      "name": "系统管理部门树/成员/新增子部门",
+      "status": "PASS",
+      "duration_ms": 1038,
+      "steps": [
+        "系统管理展示部门树：数据通信维护部 → 路由器维护部 / 维护系统部 / DCN园区维护部",
+        "点击路由器维护部，显示真实成员与角色任职",
+        "新增子部门『核心网维护部』成功，树节点出现且成员为空"
+      ],
+      "screenshots": [
+        "10-org-tree-members.png",
+        "11-org-department-created.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-06",
+      "name": "子部门部长部门范围隔离",
+      "status": "PASS",
+      "duration_ms": 785,
+      "steps": [
+        "周禾（维护系统部部长）仅可见本部门树与成员，无新增部门入口"
+      ],
+      "screenshots": [
+        "12-lead-scoped-org.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-07",
+      "name": "移动端视口与导航",
+      "status": "PASS",
+      "duration_ms": 697,
+      "steps": [
+        "移动端 390x844：DCN园区维护部部长登录，集市无横向溢出",
+        "移动端可进入排行榜页面"
+      ],
+      "screenshots": [
+        "13-mobile-market.png"
+      ],
+      "error": null
+    }
+  ]
+}

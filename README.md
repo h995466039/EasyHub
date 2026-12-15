@@ -53,7 +53,8 @@ npm run dev:api
 - 已打通：**账号密码登录/会话、`/me`、`/me/views`、工具集市、工具详情、收藏、评价、文件下载、我的发布、我的收藏、我的评价、通知已读、排行榜（工具/贡献者/部门）、审核中心（待审列表/申报详情/通过/退回）、系统管理（部门树/成员/新增子部门）**；数据来自 FastAPI，不再写 localStorage。
 - API 模式已展示「工具集市 / 排行榜 / 我的空间 / 审核中心（有审核任职时）/ 系统管理（有组织目录权限时）」；驾驶舱、发布表单仍是下一阶段，演示模式不受影响。
 - 生产环境必须替换为公司 SSO（当前预置账号密码仅用于试点），由同源 SSO 网关建立 `easyhub_session`；`npm run build:api` 生成 API 模式单文件包。
-- 已用 Playwright 真实浏览器验证：集市真实工具卡、详情说明、收藏、评价、下载文件、我的空间评价列表、通知点击跳转（`backend/e2e/frontend-api-*.png`）。
+- 真实页面 Playwright E2E：启动一次性后端 + `npm run dev:api` 后真实点击 Vue 页面（登录、集市/详情/收藏/下载/评价/我的空间、排行榜、审核中心、系统管理新增部门、子部门范围隔离、移动端）。复现：`cd backend && python -m e2e.frontend_e2e`；报告见 [backend/e2e/frontend_real_report.md](./backend/e2e/frontend_real_report.md)，截图与 JSON 见 `backend/e2e/frontend-real/`。当前 **7/7 用例、26 个验证步骤通过，0 控制台/页面错误**。
+- 早期接口验收截图：`backend/e2e/frontend-api-*.png`、`backend/e2e/deployed-*.png`。
 
 
 ## 独立演示版
