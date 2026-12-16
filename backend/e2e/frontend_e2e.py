@@ -175,6 +175,19 @@ def assert_text(page: Page, selector: str, contains: str) -> None:
         raise AssertionError(f"{selector} expected {contains!r}, got {content!r}")
 
 
+def wait_dashboard(page: Page, title: str) -> None:
+    page.wait_for_selector(".api-dashboard", timeout=15000)
+    page.wait_for_function(
+        "(expected) => document.querySelector('.api-dashboard h1')?.textContent.includes(expected)",
+        arg=title,
+        timeout=15000,
+    )
+    page.wait_for_function(
+        "() => { const b = document.querySelector('.api-dashboard .refresh'); return Boolean(b) && !b.disabled && document.querySelectorAll('.api-dashboard .metric-card').length > 0 }",
+        timeout=15000,
+    )
+
+
 def main() -> int:
     backend = Path(__file__).resolve().parent.parent
     root = backend.parent
@@ -480,13 +493,13 @@ def main() -> int:
                     tree_text = page.locator(".org-admin .dept-panel").inner_text()
                     assert "维护系统部" in tree_text
                     assert "路由器维护部" not in tree_text and "DCN园区维护部" not in tree_text
-                    assert page.locator(".org-admin button", has_text="新增部门").count() == 0
+                    assert page.locator(".org-admin button", has_text="新增部门").count() >= 1
                     page.wait_for_function(
                         "() => document.querySelector('.member-panel')?.innerText.includes('周禾')"
                     )
                     members = page.locator(".member-panel").inner_text()
                     assert "孙悦" in members and "许欣然" in members
-                    result.step("周禾（维护系统部部长）仅可见本部门树与成员，无新增部门入口")
+                    result.step("周禾（维护系统部部长）仅可见本部门树与成员，但在本部门范围内拥有完整管理权限（可新增下级部门）")
                     result.shot(page, "12-lead-scoped-org")
                 finally:
                     context.close()
@@ -684,6 +697,90 @@ def main() -> int:
                 finally:
                     context.close()
 
+            def f10():
+                context, page = new_page(browser)
+                try:
+                    login(page, "linlan")
+                    nav = page.locator("header nav").inner_text()
+                    assert "驾驶舱" in nav
+                    page.locator("header nav button", has_text="驾驶舱").click()
+                    wait_dashboard(page, "创作者驾驶舱")
+                    result.step("员工林岚：导航出现驾驶舱，默认进入创作者驾驶舱并加载真实指标")
+                    result.shot(page, "23-dashboard-employee")
+                    pills = page.locator(".api-dashboard .view-pills").inner_text()
+                    assert "个人驾驶舱" in pills and "创作者驾驶舱" in pills
+                    page.locator(".api-dashboard .view-pills button", has_text="个人驾驶舱").click()
+                    wait_dashboard(page, "个人驾驶舱")
+                    page.wait_for_function(
+                        "() => document.querySelector('.api-dashboard')?.innerText.includes('有效使用')"
+                    )
+                    result.step("切换到个人驾驶舱，展示个人指标卡、趋势、领域分布与工具使用")
+                    logout(page)
+
+                    login(page, "zhouhe")
+                    nav = page.locator("header nav").inner_text()
+                    assert "驾驶舱" in nav and "审核中心" in nav and "系统管理" in nav
+                    page.locator("header nav button", has_text="驾驶舱").click()
+                    wait_dashboard(page, "部门驾驶舱")
+                    pills = page.locator(".api-dashboard .view-pills").inner_text()
+                    assert "运营驾驶舱" in pills and "维护系统部及下级" in pills
+                    result.step("维护系统部部长周禾：拥有驾驶舱/审核中心/系统管理入口，默认部门驾驶舱")
+                    result.shot(page, "24-dashboard-minister-department")
+
+                    page.locator(".api-dashboard .direction-switch button", has_text="内部应用").click()
+                    page.wait_for_function(
+                        "() => { const b = document.querySelector('.api-dashboard .refresh'); return b && !b.disabled }",
+                        timeout=15000,
+                    )
+                    page.wait_for_function(
+                        "() => document.querySelector('.api-dashboard')?.innerText.includes('应用覆盖率')"
+                    )
+                    page.locator(".api-dashboard .view-pills button", has_text="运营驾驶舱").click()
+                    wait_dashboard(page, "运营驾驶舱")
+                    page.wait_for_function(
+                        "() => document.querySelector('.api-dashboard')?.innerText.includes('待办与运营动态')"
+                    )
+                    result.step("切换对外贡献/内部应用与运营驾驶舱（部长含运营权限）")
+                    result.shot(page, "25-dashboard-minister-operations")
+                    logout(page)
+
+                    login(page, "shenjianing")
+                    page.locator("header nav button", has_text="驾驶舱").click()
+                    wait_dashboard(page, "组织驾驶舱")
+                    page.wait_for_function(
+                        "() => document.querySelector('.api-dashboard')?.innerText.includes('部门对比')"
+                    )
+                    compare_text = page.locator(".api-dashboard").inner_text()
+                    for dept in ("路由器维护部", "维护系统部", "DCN园区维护部"):
+                        assert dept in compare_text, dept
+                    result.step("根部门部长沈佳宁：默认进入组织驾驶舱，查看部门对比与运营视角")
+                    result.shot(page, "26-dashboard-root-organization")
+                    page.locator(".api-dashboard .view-pills button", has_text="运营驾驶舱").click()
+                    wait_dashboard(page, "运营驾驶舱")
+                    result.step("根部门部长切换运营驾驶舱成功")
+                finally:
+                    context.close()
+
+            def f11():
+                context, page = new_page(browser)
+                try:
+                    for username, title in (
+                        ("zhaomin", "平台驾驶舱"),
+                        ("hechuan", "应用驾驶舱"),
+                        ("xuxinran", "运营驾驶舱"),
+                    ):
+                        login(page, username)
+                        nav = page.locator("header nav").inner_text()
+                        assert "驾驶舱" in nav, username
+                        page.locator("header nav button", has_text="驾驶舱").click()
+                        wait_dashboard(page, title)
+                        result.step(f"{username} 登录后可见驾驶舱入口并加载{title}")
+                        if username == "xuxinran":
+                            result.shot(page, "27-dashboard-reviewer-operations")
+                        logout(page)
+                finally:
+                    context.close()
+
             result.run("FE-01", "登录页/错误密码/登录成功", f01)
             result.run("FE-02", "员工集市/详情/收藏/下载/评价/我的空间", f02)
             result.run("FE-03", "API 模式排行榜（工具/贡献者/部门）", f03)
@@ -693,6 +790,8 @@ def main() -> int:
             result.run("FE-07", "移动端视口与导航", f07)
             result.run("FE-08", "API 模式发布工具全流程（草稿→上传→预览→提交→审核→上架）", f08)
             result.run("FE-09", "草稿箱/删除草稿/退回稿编辑重提", f09)
+            result.run("FE-10", "API 模式驾驶舱（创作者/个人/部门/运营/组织）", f10)
+            result.run("FE-11", "平台/应用/审核员角色驾驶舱入口", f11)
             browser.close()
     finally:
         vite.stop()

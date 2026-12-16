@@ -3,6 +3,7 @@ import type {
   ApiApproval,
   ApiApprovalDetail,
   ApiArtifact,
+  ApiDashboardPayload,
   ApiDepartment,
   ApiDepartmentMember,
   ApiDomain,
@@ -228,6 +229,32 @@ export const removeReview = (toolId: string, etag: string) =>
     method: 'DELETE',
     headers: { 'If-Match': etag },
   })
+
+export const getDashboard = (
+  templateKey: string,
+  assignmentId: string,
+  options: { direction?: 'provider' | 'consumer'; days?: number } = {},
+) => {
+  const params = new URLSearchParams()
+  if (options.direction) params.set('direction', options.direction)
+  if (options.days) {
+    const to = new Date()
+    const from = new Date(to.getTime() - (options.days - 1) * 86400000)
+    const format = (value: Date) => {
+      const y = value.getFullYear()
+      const m = String(value.getMonth() + 1).padStart(2, '0')
+      const d = String(value.getDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    params.set('from', format(from))
+    params.set('to', format(to))
+  }
+  const suffix = params.toString()
+  return request<ApiDashboardPayload>(
+    `/dashboards/${encodeURIComponent(templateKey)}${suffix ? `?${suffix}` : ''}`,
+    { headers: { 'X-Assignment-Id': assignmentId } },
+  )
+}
 
 export const listDomains = () => request<ApiPage<ApiDomain>>('/domains')
 export const getDrafts = () => request<ApiPage<ApiDraftItem>>('/me/drafts?limit=100')

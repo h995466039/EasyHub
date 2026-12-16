@@ -673,7 +673,7 @@ def membership_transfer_preview(
     membership = db.get(Membership, membership_id)
     if membership is None or membership.org_id != person.org_id or not membership.is_primary:
         raise not_found("主属关系不存在。")
-    access.require_permission(
+    assignment = access.require_permission(
         db,
         person,
         "memberships.manage",
@@ -683,6 +683,8 @@ def membership_transfer_preview(
     target = _require_department(db, payload.new_department_id, person)
     if target.status != "ACTIVE":
         raise invalid("目标部门已停用。")
+    if not access.assignment_covers_department(db, assignment, target.id):
+        raise forbidden("目标部门超出当前任职范围。", "OUT_OF_SCOPE")
     effective_at = parse_time(
         payload.effective_at, settings.time_zone, "effective_at", "生效时间"
     )
@@ -801,6 +803,8 @@ def membership_transfer(
     if preview_row.payload.get("new_department_id") != payload.new_department_id:
         raise ApiError(409, "PREVIEW_INVALID", "调岗目标与预览不一致，请重新预览。")
     target = _require_department(db, payload.new_department_id, person)
+    if not access.assignment_covers_department(db, assignment, target.id):
+        raise forbidden("目标部门超出当前任职范围。", "OUT_OF_SCOPE")
     effective_at = parse_time(
         payload.effective_at, settings.time_zone, "effective_at", "生效时间"
     )

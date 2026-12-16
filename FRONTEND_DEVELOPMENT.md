@@ -67,7 +67,8 @@ src/
 ├─ Approvals.vue       # 审核中心（API 模式：待审/详情/通过/退回）
 ├─ OrgAdmin.vue        # 系统管理（API 模式：部门树/成员/新增子部门）
 ├─ Rankings.vue        # 排行榜（API 模式：工具/贡献者/部门）
-├─ Dashboard.vue       # 驾驶舱（API 模式未接）
+├─ Dashboard.vue       # 驾驶舱（演示模式）
+├─ ApiDashboard.vue    # API 模式驾驶舱（七类模板/视角切换/趋势/待办/部门对比）
 ├─ Administration.vue  # 系统管理（API 模式未接）
 ├─ Publish.vue         # 三步发布表单（Demo + API 模式）
 ├─ publishApi.ts       # 发布表单映射（类型/manifest/受众/版本恢复）
@@ -131,17 +132,17 @@ export const bookmarks = computed(() => library.value.filter(e => e.savers.inclu
 
 API 模式页面：
 
+- `驾驶舱` → `ApiDashboard.vue`（`/dashboards/{template_key}` + `X-Assignment-Id`）
 - `工具集市` → `Market.vue`
 - `排行榜` → `Rankings.vue`
-- `我的空间` → `Workspace.vue`
+- `我的空间` → `Workspace.vue`（发布表单 `Publish.vue` + 草稿箱/退回重提）
 - `审核中心` → `Approvals.vue`（当前账号有 `release.review` 任职时可见）
 - `系统管理` → `OrgAdmin.vue`（当前账号有 `directory.read` 任职时可见；部门树/成员/新增子部门）
 - 登录页 → `ApiLogin.vue`（账号 + 密码，无注册入口）
 
 API 模式**未接**页面：
 
-- `驾驶舱`。
-- 当前 `navigate()` 会 toast “下一阶段接入”，API 模式导航开放集市/排行榜/我的空间/审核中心/系统管理；发布与草稿通过顶栏/我的空间弹窗操作。
+- 原 P0 前端页面已全部接入 API 模式；后续仅剩公司 SSO、生产化基础设施与体验优化。
 
 ### 3.3 真实页面 Playwright E2E
 
@@ -150,7 +151,7 @@ cd backend
 python -m e2e.frontend_e2e
 ```
 
-脚本 `backend/e2e/frontend_e2e.py` 自动在 `127.0.0.1:8000` 启动一次性 FastAPI 后端（全新 SQLite 夹具）并在 `127.0.0.1:5173` 启动 `npm run dev:api`，然后用 Playwright（Chrome channel，回退 Chromium）真实点击 Vue 页面并校验文字、状态变化与真实文件下载。当前 9 个用例 / 38 个步骤，报告写入 `backend/e2e/frontend_real_report.md`、`backend/e2e/frontend-real/report.json` 与 22 张截图（含发布全流程与退回重提）。
+脚本 `backend/e2e/frontend_e2e.py` 自动在 `127.0.0.1:8000` 启动一次性 FastAPI 后端（全新 SQLite 夹具）并在 `127.0.0.1:5173` 启动 `npm run dev:api`，然后用 Playwright（Chrome channel，回退 Chromium）真实点击 Vue 页面并校验文字、状态变化与真实文件下载。当前 11 个用例 / 47 个步骤，报告写入 `backend/e2e/frontend_real_report.md`、`backend/e2e/frontend-real/report.json` 与 27 张截图（含发布全流程、退回重提与七类驾驶舱入口）。
 
 ---
 

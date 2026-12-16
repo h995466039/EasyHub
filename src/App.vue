@@ -12,10 +12,11 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiCanCreate } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiCanCreate, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView } from './store'
 import Approvals from './Approvals.vue'
 import OrgAdmin from './OrgAdmin.vue'
 import Rankings from './Rankings.vue'
+import ApiDashboard from './ApiDashboard.vue'
 import ApiLogin from './ApiLogin.vue'
 import Market from './Market.vue'
 import Workspace from './Workspace.vue'
@@ -50,7 +51,7 @@ function glow(e:PointerEvent){
 const market = ref<InstanceType<typeof Market>>()
 const dialog = ref<HTMLDialogElement>()
 const pages = computed(() => apiMode
-  ? ['工具集市','排行榜','我的空间'] as const
+  ? ['驾驶舱','工具集市','排行榜','我的空间'] as const
   : ['驾驶舱','工具集市','排行榜','我的空间'] as const)
 const navIcons: Record<string, Component> = { '驾驶舱': Gauge, '工具集市': Store, '排行榜': Trophy, '我的空间': UserRound }
 const works = computed(() => library.value.filter(e=>e.author===profile.value))
@@ -92,14 +93,24 @@ onUnmounted(() => {
           <CommandDeck ref="deck" v-model="dark"/>
           <AreaPicker v-if="page==='工具集市'||page==='排行榜'"/>
           <div class="anchor view-anchor" v-else @click.stop>
-            <button class="row view-picker" :title="`${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
-              <Building2 :size="17"/><span>{{ view.scope }}</span><span>{{ view.label }}</span><ChevronDown :size="14"/>
+            <button class="row view-picker" :title="apiMode ? (apiActiveView ? `${apiViewLabel(apiActiveView)} · ${apiActiveView.scope_label}` : '驾驶舱视角') : `${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
+              <Building2 :size="17"/>
+              <template v-if="apiMode && apiActiveView"><span>{{ apiActiveView.scope_label }}</span><span>{{ apiViewLabel(apiActiveView) }}</span></template>
+              <template v-else><span>{{ view.scope }}</span><span>{{ view.label }}</span></template>
+              <ChevronDown :size="14"/>
             </button>
             <div v-if="menu==='views'" class="popover view-options">
               <small>驾驶舱视角</small>
-              <button v-for="v in views" :key="v.id" :class="{accent:v.id===view.id}" @click="selectView(v.id)">
-                <span>{{ v.label }} · {{ v.scope }}<small class="role-caption">{{ roleName(v.roleId) }}</small></span><Check v-if="v.id===view.id" :size="16"/>
-              </button>
+              <template v-if="apiMode">
+                <button v-for="item in apiViews" :key="apiViewId(item)" :class="{accent: apiActiveView && apiViewId(item)===apiViewId(apiActiveView)}" @click="setApiView(item);menu=''">
+                  <span>{{ apiViewLabel(item) }} · {{ item.scope_label }}<small class="role-caption">{{ item.display_name }}</small></span><Check v-if="apiActiveView && apiViewId(item)===apiViewId(apiActiveView)" :size="16"/>
+                </button>
+              </template>
+              <template v-else>
+                <button v-for="v in views" :key="v.id" :class="{accent:v.id===view.id}" @click="selectView(v.id)">
+                  <span>{{ v.label }} · {{ v.scope }}<small class="role-caption">{{ roleName(v.roleId) }}</small></span><Check v-if="v.id===view.id" :size="16"/>
+                </button>
+              </template>
             </div>
           </div>
           <button v-if="!apiMode || apiCanCreate" class="primary launch" aria-label="发布工具" title="发布工具" @click="publish()"><Plus :size="19"/><span>发布工具</span></button>
@@ -132,7 +143,8 @@ onUnmounted(() => {
     </header>
     <div v-if="apiMode && apiError" class="api-banner error" role="alert">后端连接失败：{{ apiError }}。请确认 API 已启动并配置了 VITE_API_BASE_URL。</div>
     <div v-else-if="apiMode && !apiReady" class="api-banner">正在从 Easy Hub 后端加载真实数据…</div>
-    <Dashboard v-if="page==='驾驶舱' && !apiMode" :key="view.id"/>
+    <ApiDashboard v-if="page==='驾驶舱' && apiMode"/>
+    <Dashboard v-else-if="page==='驾驶舱' && !apiMode" :key="view.id"/>
     <OrgAdmin v-else-if="page==='系统管理' && apiMode && apiOrgView"/>
     <Administration v-else-if="page==='系统管理' && !apiMode && canAdmin"/>
     <Approvals v-else-if="page==='审核中心' && apiMode && apiReviewerView"/>

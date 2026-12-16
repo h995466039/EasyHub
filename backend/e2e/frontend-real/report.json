@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-16T08:09:57",
+  "generated_at": "2026-12-16T14:36:59",
   "frontend_url": "http://127.0.0.1:5173",
   "backend_url": "http://127.0.0.1:8000",
   "browser": "158.0.8127.109",
   "playwright": "1.66.0",
   "summary": {
-    "cases": 9,
-    "passed": 9,
+    "cases": 11,
+    "passed": 11,
     "failed": 0,
-    "steps": 38
+    "steps": 47
   },
   "console_errors": [],
   "page_errors": [],
@@ -18,7 +18,7 @@
       "id": "FE-01",
       "name": "登录页/错误密码/登录成功",
       "status": "PASS",
-      "duration_ms": 1527,
+      "duration_ms": 1466,
       "steps": [
         "打开登录页，看到账号/密码表单",
         "确认无注册入口",
@@ -35,7 +35,7 @@
       "id": "FE-02",
       "name": "员工集市/详情/收藏/下载/评价/我的空间",
       "status": "PASS",
-      "duration_ms": 3055,
+      "duration_ms": 3118,
       "steps": [
         "林岚（员工+创作者）登录：可见导航为集市/排行榜/我的空间，无审核中心/系统管理",
         "集市搜索『表格』命中『表格合并助手』",
@@ -57,7 +57,7 @@
       "id": "FE-03",
       "name": "API 模式排行榜（工具/贡献者/部门）",
       "status": "PASS",
-      "duration_ms": 1282,
+      "duration_ms": 1297,
       "steps": [
         "打开 API 模式排行榜，工具榜加载真实数据",
         "切换贡献者榜，出现贡献者排行",
@@ -73,7 +73,7 @@
       "id": "FE-04",
       "name": "审核中心列表/详情/通过上架",
       "status": "PASS",
-      "duration_ms": 1402,
+      "duration_ms": 1378,
       "steps": [
         "许欣然（数据通信维护部审核员，ROOT 范围）登录：导航出现审核中心与系统管理",
         "审核中心出现待审任务『报表自动推送』",
@@ -91,7 +91,7 @@
       "id": "FE-05",
       "name": "系统管理部门树/成员/新增子部门",
       "status": "PASS",
-      "duration_ms": 1046,
+      "duration_ms": 1107,
       "steps": [
         "系统管理展示部门树：数据通信维护部 → 路由器维护部 / 维护系统部 / DCN园区维护部",
         "点击路由器维护部，显示真实成员与角色任职",
@@ -107,9 +107,9 @@
       "id": "FE-06",
       "name": "子部门部长部门范围隔离",
       "status": "PASS",
-      "duration_ms": 802,
+      "duration_ms": 765,
       "steps": [
-        "周禾（维护系统部部长）仅可见本部门树与成员，无新增部门入口"
+        "周禾（维护系统部部长）仅可见本部门树与成员，但在本部门范围内拥有完整管理权限（可新增下级部门）"
       ],
       "screenshots": [
         "12-lead-scoped-org.png"
@@ -120,7 +120,7 @@
       "id": "FE-07",
       "name": "移动端视口与导航",
       "status": "PASS",
-      "duration_ms": 719,
+      "duration_ms": 716,
       "steps": [
         "移动端 390x844：DCN园区维护部部长登录，集市无横向溢出",
         "移动端可进入排行榜页面"
@@ -134,7 +134,7 @@
       "id": "FE-08",
       "name": "API 模式发布工具全流程（草稿→上传→预览→提交→审核→上架）",
       "status": "PASS",
-      "duration_ms": 4530,
+      "duration_ms": 4437,
       "steps": [
         "林岚点击顶栏『发布工具』打开 API 模式三步发布表单",
         "第 1 步基本信息：SKILL 类型、名称、版本、简介、领域、标签",
@@ -157,7 +157,7 @@
       "id": "FE-09",
       "name": "草稿箱/删除草稿/退回稿编辑重提",
       "status": "PASS",
-      "duration_ms": 2458,
+      "duration_ms": 2507,
       "steps": [
         "新建草稿并点击『保存草稿』，服务器保存成功",
         "草稿箱从 /me/drafts 加载：临时草稿、配置核查助手（退回）、站点数据清洗",
@@ -170,6 +170,42 @@
         "20-resume-returned-draft.png",
         "21-returned-draft-source.png",
         "22-resubmitted.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-10",
+      "name": "API 模式驾驶舱（创作者/个人/部门/运营/组织）",
+      "status": "PASS",
+      "duration_ms": 2837,
+      "steps": [
+        "员工林岚：导航出现驾驶舱，默认进入创作者驾驶舱并加载真实指标",
+        "切换到个人驾驶舱，展示个人指标卡、趋势、领域分布与工具使用",
+        "维护系统部部长周禾：拥有驾驶舱/审核中心/系统管理入口，默认部门驾驶舱",
+        "切换对外贡献/内部应用与运营驾驶舱（部长含运营权限）",
+        "根部门部长沈佳宁：默认进入组织驾驶舱，查看部门对比与运营视角",
+        "根部门部长切换运营驾驶舱成功"
+      ],
+      "screenshots": [
+        "23-dashboard-employee.png",
+        "24-dashboard-minister-department.png",
+        "25-dashboard-minister-operations.png",
+        "26-dashboard-root-organization.png"
+      ],
+      "error": null
+    },
+    {
+      "id": "FE-11",
+      "name": "平台/应用/审核员角色驾驶舱入口",
+      "status": "PASS",
+      "duration_ms": 2635,
+      "steps": [
+        "zhaomin 登录后可见驾驶舱入口并加载平台驾驶舱",
+        "hechuan 登录后可见驾驶舱入口并加载应用驾驶舱",
+        "xuxinran 登录后可见驾驶舱入口并加载运营驾驶舱"
+      ],
+      "screenshots": [
+        "27-dashboard-reviewer-operations.png"
       ],
       "error": null
     }

@@ -214,6 +214,63 @@ export type ApiSubmitPreview = {
   blockers: { code: string; message: string; path: string }[]
 }
 
+export type ApiDashboardMetric = {
+  key: string
+  label: string
+  value: number | null
+  previous?: number | null
+  unit: string
+  basis: string
+  data_status: string
+  reason?: string
+}
+
+export type ApiDashboardTask = {
+  id: string
+  type: string
+  title: string
+  summary?: string
+  target_type?: string
+  target_id?: string
+  actions?: string[]
+}
+
+export type ApiDashboardPayload = {
+  from?: string
+  to?: string
+  time_zone?: string
+  as_of?: string
+  scope?: { kind: string; id: string; label: string; include_descendants?: boolean }
+  direction?: string
+  role?: { id: string; display_name: string }
+  data_status?: string
+  metrics: ApiDashboardMetric[]
+  trend: { date: string; value: number; previous_date?: string; previous?: number }[]
+  domain_mix: { domain_id?: string; display_name: string; tool_count: number; ratio: number }[]
+  tools?: {
+    items: {
+      tool_id: string
+      name: string
+      kind: string
+      effective_runs: number
+      last_used_at?: string
+      owner_department?: { id: string; name: string } | null
+    }[]
+  }
+  tasks?: ApiDashboardTask[]
+  components?: string[]
+  department_compare?: {
+    department: { id: string; name: string }
+    effective_runs: number | null
+    active_users: number | null
+    contribution: number | null
+    per_capita: number | null
+    sample_size: number | null
+    denominator: number | null
+    data_status: string
+  }[]
+}
+
 export type ApiRankingTool = {
   id: string
   name: string

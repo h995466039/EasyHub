@@ -27,7 +27,7 @@ def test_role_rename_keeps_scope_and_audit(api):
         if view["template_key"] == "department"
     )
     assert department_view["display_name"] == "事业群负责人"
-    assert department_view["scope_label"] == "维护系统部"
+    assert department_view["scope_label"] == "维护系统部及下级"
     assert "stats.department" in department_view["actions"]
 
     api.login("p_shen")
@@ -211,7 +211,7 @@ def test_membership_transfer_with_decisions(api):
     me = api.get("/me").json()
     assert me["department"]["id"] == "dep_dev"
     views = api.get("/me/views").json()["items"]
-    assert any(view["scope_label"] == "维护系统部" for view in views)
+    assert any(view["scope_label"] == "维护系统部及下级" for view in views)
 
 
 def test_assignments_listing_and_last_admin_path(api):

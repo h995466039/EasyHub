@@ -36,7 +36,40 @@ export const apiAuthError = ref('')
 export const apiError = ref('')
 export const apiRole = ref('')
 export const apiPersonName = ref('')
+const apiViewStorageKey = 'easyhub:api-view'
+function savedApiViewKey() {
+  try { return localStorage.getItem(apiViewStorageKey) || '' } catch { return '' }
+}
 export const apiViews = ref<import('./api/types').ApiView[]>([])
+export const apiViewKey = ref(savedApiViewKey())
+export const apiActiveView = computed(() => {
+  const views = apiViews.value
+  return views.find(item => `${item.assignment_id}:${item.template_key}` === apiViewKey.value)
+    || views.find(item => item.template_key === 'personal')
+    || views[0]
+    || null
+})
+export function apiViewId(view: import('./api/types').ApiView) {
+  return `${view.assignment_id}:${view.template_key}`
+}
+export function setApiView(view: import('./api/types').ApiView | string) {
+  const key = typeof view === 'string' ? view : apiViewId(view)
+  if (!apiViews.value.some(item => apiViewId(item) === key)) return
+  apiViewKey.value = key
+  try { localStorage.setItem(apiViewStorageKey, key) } catch { /* Session-only preference. */ }
+}
+export const apiTemplateLabels: Record<string, string> = {
+  personal: '个人驾驶舱',
+  creator: '创作者驾驶舱',
+  department: '部门驾驶舱',
+  organization: '组织驾驶舱',
+  operations: '运营驾驶舱',
+  platform: '平台驾驶舱',
+  application: '应用驾驶舱',
+}
+export function apiViewLabel(view: import('./api/types').ApiView) {
+  return apiTemplateLabels[view.template_key] || view.display_name
+}
 export const apiDraftItems = ref<ApiDraftItem[]>([])
 export const apiMe = ref<import('./api/types').ApiMe | null>(null)
 export const apiCanCreate = computed(() =>
@@ -121,6 +154,13 @@ export async function loadApi(): Promise<boolean> {
     hub.uid = syncPerson(person)
     const views = await getViews()
     apiViews.value = views.items
+    if (!views.items.some(item => apiViewId(item) === apiViewKey.value)) {
+      const order = ['organization', 'department', 'operations', 'platform', 'application', 'creator', 'personal']
+      const preferred = [...views.items].sort(
+        (a, b) => order.indexOf(a.template_key) - order.indexOf(b.template_key),
+      )[0] || views.items[0]
+      if (preferred) setApiView(preferred)
+    }
     apiRole.value = views.items[0]?.display_name || '员工'
     const [result, myTools, favorites, myReviews, notifications, draftPage] = await Promise.all([
       listTools({ limit: 100 }),
@@ -338,7 +378,7 @@ export function resetFilters() {
 }
 export function navigate(to: typeof page.value) {
   if (apiMode) {
-    const allowed = to === '工具集市' || to === '我的空间' || to === '排行榜'
+    const allowed = to === '驾驶舱' || to === '工具集市' || to === '我的空间' || to === '排行榜'
       || (to === '审核中心' && apiReviewerView.value)
       || (to === '系统管理' && apiOrgView.value)
     if (!allowed) {

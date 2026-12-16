@@ -68,13 +68,19 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 员工 | `STAFF` | `self.read`、`tools.read`、`tools.create`、`tools.download`、`reviews.write`、`favorites.write` | `personal` | 所有在职员工默认 |
 | 创作者 | `CREATOR` | 员工权限 + `tool.stats.own` | `personal`、`creator` | 有作品统计视角 |
-| 部长 | `LEAD` | 员工权限 + `stats.department`、`stats.compare`、`rankings.read`、`statistics.read`、`directory.read` | `personal`、`department` | 子部门部长（DEPARTMENT 范围） |
-| 部长 | `ADMIN` | 员工权限 + `app.manage`、`tools.archive`、`tools.suspend`、`tools.transfer`、`release.review`、`ops.department`、`directory.read`、`departments.read`、`departments.manage`、`memberships.manage`、`assignment.manage`、`role.create`、`role.rename`、`role.policy.manage`、`role.disable`、`domains.manage`、`audit.read`、`stats.department`、`stats.organization`、`stats.person`、`stats.compare`、`rankings.read`、`statistics.read` | `personal`、`organization`、`operations` | 根部门部长（ROOT 范围） |
+| 部长 | `LEAD` | 完整的部门管理权限包：员工权限 + `tool.stats.own`、`tools.archive`、`tools.suspend`、`tools.transfer`、`release.review`、`ops.department`、`directory.read`、`departments.read`、`departments.manage`、`memberships.manage`、`assignment.manage`、`role.create`、`role.rename`、`role.policy.manage`、`role.disable`、`domains.manage`、`audit.read`、`stats.department`、`stats.organization`、`stats.person`、`stats.compare`、`app.manage`、`rankings.read`、`statistics.read` | `personal`、`department`、`operations` | 子部门部长（DEPARTMENT 范围，含下级部门）；驾驶舱可见部门/运营/个人 |
+| 部长 | `ADMIN` | 与 `LEAD` 相同的完整部门管理权限包 | `personal`、`organization`、`operations` | 根部门部长（ROOT 范围，覆盖整个部门树）；驾驶舱可见组织/运营/个人 |
 | 审核员 | `REVIEWER` | 员工权限 + `release.review`、`ops.department`、`rankings.read`、`statistics.read`、`directory.read` | `personal`、`operations` | 按任职范围审核发布 |
 | 平台运营 | `PLATFORM` | 员工权限 + `ops.platform`、`audit.read`、`stats.organization`、`rankings.read`、`statistics.read` | `personal`、`platform` | 平台运营工作台 |
 | 应用负责人 | `APP_OWNER` | 员工权限 + `app.metrics` | `personal`、`application` | 查看应用工作台指标 |
 
-> 两个内部角色 `LEAD` / `ADMIN` 的显示名均为「部长」：角色名称不区分大小部长，差异由所属部门层级和任职 `scope_kind`/`scope_id` 决定。
+**部门树权限层级（从上到下、从大到小）：**
+
+- 根部门（数据通信维护部）部长为 `ROOT` 任职，覆盖整棵部门树，可使用组织驾驶舱、运营驾驶舱，并管理全局角色/业务领域/任职分配。
+- 子部门（路由器维护部 / 维护系统部 / DCN园区维护部）部长为 `DEPARTMENT` 任职（`include_descendants=true`），覆盖本部门及所有下级部门：拥有发布审核、工具归档/下架/移交、成员与下级部门管理、统计与运营驾驶舱等本层级全部权限。
+- 全局配置权限（`role.*`、`domains.manage`、`assignment.manage`）只对 `ROOT` 任职开放；子部门部长调用会得到 `403 OUT_OF_SCOPE`。
+- 所有角色（包括普通员工）都有个人驾驶舱视角；有作品的创作者另有创作者驾驶舱；子部门部长有部门驾驶舱 + 运营驾驶舱；根部门部长有组织驾驶舱 + 运营驾驶舱。
+- 两个内部角色 `LEAD` / `ADMIN` 的显示名均为「部长」，权限集合完全一致，差异仅由部门层级和任职范围（`scope_kind`/`scope_id`/`include_descendants`）决定。
 
 ## 5. 说明
 

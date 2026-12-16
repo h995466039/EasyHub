@@ -51,7 +51,7 @@ def test_department_dashboard_directions(api):
     assert metrics["downloaders"]["value"] == 2
     assert metrics["contribution"]["value"] is None
     assert metrics["cross_dept_rate"]["data_status"] == "not_applicable"
-    assert consumer["scope"]["label"] == "维护系统部"
+    assert consumer["scope"]["label"] == "维护系统部及下级"
 
     provider = api.get(
         "/dashboards/department?direction=provider",

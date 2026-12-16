@@ -28,6 +28,20 @@ from ..models import (
 from ..timeutil import now_utc
 from . import orgtree
 
+# Organization-wide configuration permissions are reserved for the root
+# department minister (ROOT scope); department-level ministers inherit all
+# operational permissions inside their own subtree.
+GLOBAL_PERMISSIONS = frozenset(
+    {
+        "role.create",
+        "role.rename",
+        "role.policy.manage",
+        "role.disable",
+        "domains.manage",
+        "assignment.manage",
+    }
+)
+
 
 # --- employment ----------------------------------------------------------
 
@@ -168,7 +182,9 @@ def scope_label(db: OrmSession, assignment: Assignment) -> str:
     if assignment.scope_kind == "SELF":
         return "本人"
     if assignment.scope_kind == "ROOT":
-        return "全组织"
+        departments = orgtree.all_departments(db, assignment.org_id)
+        root = orgtree.root_department(departments)
+        return root.name if root is not None else "全组织"
     row = db.get(Department, assignment.scope_id)
     if row is None:
         return "未命名范围"
@@ -236,6 +252,7 @@ def require_permission(
     department_id: str | None = None,
     root_only: bool = False,
 ) -> Assignment:
+    global_only = root_only or permission in GLOBAL_PERMISSIONS
     if assignment_id:
         assignment = db.get(Assignment, assignment_id)
         if (
@@ -250,12 +267,12 @@ def require_permission(
             raise forbidden("当前任职无权执行该操作。")
         if department_id and not assignment_covers_department(db, assignment, department_id):
             raise forbidden("该操作超出当前任职范围。", "OUT_OF_SCOPE")
-        if root_only and assignment.scope_kind != "ROOT":
-            raise forbidden("该操作需要组织级任职。", "OUT_OF_SCOPE")
+        if global_only and assignment.scope_kind != "ROOT":
+            raise forbidden("该操作需要部门树更高层级的任职。", "OUT_OF_SCOPE")
         return assignment
 
     candidates = permission_assignments(
-        db, person, permission, department_id=department_id, root_only=root_only
+        db, person, permission, department_id=department_id, root_only=global_only
     )
     if not candidates:
         raise forbidden()
@@ -296,6 +313,10 @@ def views_for(db: OrmSession, person: Person) -> list[dict]:
             if template_key in {"personal", "creator"} and assignment.scope_kind != "SELF":
                 continue
             if template_key not in {"personal", "creator"} and assignment.scope_kind == "SELF":
+                continue
+            if template_key == "organization" and assignment.scope_kind != "ROOT":
+                continue
+            if template_key == "department" and assignment.scope_kind == "ROOT":
                 continue
             label = scope_label(db, assignment)
             if template_key == "personal":
@@ -342,6 +363,10 @@ def resolve_view(
         raise forbidden("创作者工作台只能使用本人任职。", "VIEW_UNAVAILABLE")
     if template_key not in {"personal", "creator"} and assignment.scope_kind == "SELF":
         raise forbidden("该工作台需要管理范围任职。", "VIEW_UNAVAILABLE")
+    if template_key == "organization" and assignment.scope_kind != "ROOT":
+        raise forbidden("组织驾驶舱仅对根部门部长开放。", "VIEW_UNAVAILABLE")
+    if template_key == "department" and assignment.scope_kind == "ROOT":
+        raise forbidden("部门驾驶舱需使用具体部门任职。", "VIEW_UNAVAILABLE")
     if assignment.scope_kind == "DEPARTMENT":
         department = db.get(Department, assignment.scope_id)
         if department is None or department.status != "ACTIVE":

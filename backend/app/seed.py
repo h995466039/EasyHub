@@ -140,12 +140,41 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
 
     # --- roles -----------------------------------------------------------
     base = ["self.read", "tools.read", "tools.create", "tools.download", "reviews.write", "favorites.write"]
+    # Every 部长 has the same full department-management capability bundle.
+    # Authority is bounded by the department tree: ROOT covers the whole
+    # organization; DEPARTMENT covers that department and all descendants.
+    minister = base + [
+        "tool.stats.own",
+        "tools.archive",
+        "tools.suspend",
+        "tools.transfer",
+        "release.review",
+        "ops.department",
+        "directory.read",
+        "departments.read",
+        "departments.manage",
+        "memberships.manage",
+        "assignment.manage",
+        "role.create",
+        "role.rename",
+        "role.policy.manage",
+        "role.disable",
+        "domains.manage",
+        "audit.read",
+        "stats.department",
+        "stats.organization",
+        "stats.person",
+        "stats.compare",
+        "app.manage",
+        "rankings.read",
+        "statistics.read",
+    ]
     roles = [
         Role(id="r_staff", org_id=ORG_ID, code="STAFF", display_name="员工", normalized_name=normalize_key("员工"), permission_keys=base, template_keys=["personal"]),
         Role(id="r_creator", org_id=ORG_ID, code="CREATOR", display_name="创作者", normalized_name=normalize_key("创作者"), permission_keys=base + ["tool.stats.own"], template_keys=["creator"]),
-        Role(id="r_lead", org_id=ORG_ID, code="LEAD", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=base + ["stats.department", "stats.compare", "rankings.read", "statistics.read", "directory.read"], template_keys=["department"]),
+        Role(id="r_lead", org_id=ORG_ID, code="LEAD", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=minister, template_keys=["department", "operations"]),
         Role(id="r_reviewer", org_id=ORG_ID, code="REVIEWER", display_name="审核员", normalized_name=normalize_key("审核员"), permission_keys=base + ["release.review", "ops.department", "rankings.read", "statistics.read", "directory.read"], template_keys=["operations"]),
-        Role(id="r_admin", org_id=ORG_ID, code="ADMIN", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=base + ["app.manage", "tools.archive", "tools.suspend", "tools.transfer", "release.review", "ops.department", "directory.read", "departments.read", "departments.manage", "memberships.manage", "assignment.manage", "role.create", "role.rename", "role.policy.manage", "role.disable", "domains.manage", "audit.read", "stats.department", "stats.organization", "stats.person", "stats.compare", "rankings.read", "statistics.read"], template_keys=["organization", "operations"]),
+        Role(id="r_admin", org_id=ORG_ID, code="ADMIN", display_name="部长", normalized_name=normalize_key("部长"), permission_keys=minister, template_keys=["organization", "operations"]),
         Role(id="r_platform", org_id=ORG_ID, code="PLATFORM", display_name="平台运营", normalized_name=normalize_key("平台运营"), permission_keys=base + ["ops.platform", "audit.read", "stats.organization", "rankings.read", "statistics.read"], template_keys=["platform"]),
         Role(id="r_app", org_id=ORG_ID, code="APP_OWNER", display_name="应用负责人", normalized_name=normalize_key("应用负责人"), permission_keys=base + ["app.metrics"], template_keys=["application"]),
     ]
@@ -172,9 +201,9 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         if dept_id:
             assign(f"a_self_{person_id}", person_id, "r_staff", "SELF", person_id, label="本人")
     assign("a_lin_creator", "p_lin", "r_creator", "SELF", "p_lin", label="本人")
-    assign("a_zhou_ops", "p_zhou", "r_lead", "DEPARTMENT", OPS, label="维护系统部")
-    assign("a_liang_dev", "p_liang", "r_lead", "DEPARTMENT", DEV, label="路由器维护部")
-    assign("a_wang_dcn", "p_wang", "r_lead", "DEPARTMENT", FIN, label="DCN园区维护部")
+    assign("a_zhou_ops", "p_zhou", "r_lead", "DEPARTMENT", OPS, descendants=True, label="维护系统部")
+    assign("a_liang_dev", "p_liang", "r_lead", "DEPARTMENT", DEV, descendants=True, label="路由器维护部")
+    assign("a_wang_dcn", "p_wang", "r_lead", "DEPARTMENT", FIN, descendants=True, label="DCN园区维护部")
     assign("a_chen_review", "p_chen", "r_reviewer", "DEPARTMENT", DEV, label="路由器维护部")
     assign("a_xu_review", "p_xu", "r_reviewer", "ROOT", ROOT, label="数据通信维护部")
     assign("a_shen_admin", "p_shen", "r_admin", "ROOT", ROOT, label="数据通信维护部")
