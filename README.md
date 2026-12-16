@@ -53,7 +53,7 @@ npm run dev:api
 - 已打通：**账号密码登录/会话、`/me`、`/me/views`、驾驶舱（七类模板）、工具集市、工具详情、收藏、评价、文件下载、发布工具三步表单（草稿保存/附件上传/提交预览/提交审核）、我的发布/草稿箱（续写退回稿、删除草稿）/收藏/评价、通知已读、排行榜（工具/贡献者/部门）、审核中心（待审列表/申报详情/通过/退回）、系统管理（部门树/成员/新增子部门）**；数据来自 FastAPI，不再写 localStorage。
 - API 模式已展示「驾驶舱 / 工具集市 / 排行榜 / 我的空间（含发布、草稿箱、退回重提）/ 审核中心（有审核任职时）/ 系统管理（有组织目录权限时）」；演示模式不受影响。
 - 生产环境必须替换为公司 SSO（当前预置账号密码仅用于试点），由同源 SSO 网关建立 `easyhub_session`；`npm run build:api` 生成 API 模式单文件包。
-- 真实页面 Playwright E2E：启动一次性后端 + `npm run dev:api` 后真实点击 Vue 页面（登录、驾驶舱、集市/详情/收藏/下载/评价/我的空间、发布工具全流程、草稿箱/退回重提、排行榜、审核中心、系统管理新增部门、子部门范围隔离、移动端）。复现：`cd backend && python -m e2e.frontend_e2e`；报告见 [backend/e2e/frontend_real_report.md](./backend/e2e/frontend_real_report.md)，截图与 JSON 见 `backend/e2e/frontend-real/`。当前 **11/11 用例、47 个验证步骤通过，0 控制台/页面错误**（含发布全流程、退回重提与七类驾驶舱入口）。
+- 真实页面 Playwright E2E：启动一次性后端 + `npm run dev:api` 后真实点击 Vue 页面（登录、驾驶舱、集市/详情/收藏/下载/评价/我的空间、发布工具全流程、草稿箱/退回重提、排行榜、审核中心、系统管理新增部门、子部门范围隔离、移动端）。复现：`cd backend && python -m e2e.frontend_e2e`；报告见 [backend/e2e/frontend_real_report.md](./backend/e2e/frontend_real_report.md)，截图与 JSON 见 `backend/e2e/frontend-real/`。当前 **12/12 用例、50 个验证步骤通过，0 控制台/页面错误**（含发布全流程、退回重提、七类驾驶舱入口、部门树自上而下可见性、成员角色显示与个人运营视角）。
 - 早期接口验收截图：`backend/e2e/frontend-api-*.png`、`backend/e2e/deployed-*.png`。
 
 

@@ -91,8 +91,8 @@ onUnmounted(() => {
         </nav>
         <div class="row actions">
           <CommandDeck ref="deck" v-model="dark"/>
-          <AreaPicker v-if="page==='工具集市'||page==='排行榜'"/>
-          <div class="anchor view-anchor" v-else @click.stop>
+          <AreaPicker v-if="!apiMode && (page==='工具集市'||page==='排行榜')"/>
+          <div class="anchor view-anchor" v-else-if="!apiMode || page==='驾驶舱'" @click.stop>
             <button class="row view-picker" :title="apiMode ? (apiActiveView ? `${apiViewLabel(apiActiveView)} · ${apiActiveView.scope_label}` : '驾驶舱视角') : `${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
               <Building2 :size="17"/>
               <template v-if="apiMode && apiActiveView"><span>{{ apiActiveView.scope_label }}</span><span>{{ apiViewLabel(apiActiveView) }}</span></template>
@@ -103,7 +103,7 @@ onUnmounted(() => {
               <small>驾驶舱视角</small>
               <template v-if="apiMode">
                 <button v-for="item in apiViews" :key="apiViewId(item)" :class="{accent: apiActiveView && apiViewId(item)===apiViewId(apiActiveView)}" @click="setApiView(item);menu=''">
-                  <span>{{ apiViewLabel(item) }} · {{ item.scope_label }}<small class="role-caption">{{ item.display_name }}</small></span><Check v-if="apiActiveView && apiViewId(item)===apiViewId(apiActiveView)" :size="16"/>
+                  <span>{{ apiViewLabel(item) }} · {{ item.scope_label }}<small class="role-caption">{{ item.template_key === 'personal' ? '个人视角' : item.display_name }}</small></span><Check v-if="apiActiveView && apiViewId(item)===apiViewId(apiActiveView)" :size="16"/>
                 </button>
               </template>
               <template v-else>

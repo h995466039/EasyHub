@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as OrmSession
 
 from ..constants import TEMPLATE_CAPABILITY, TEMPLATE_COMPONENTS
@@ -39,6 +39,7 @@ GLOBAL_PERMISSIONS = frozenset(
         "role.disable",
         "domains.manage",
         "assignment.manage",
+        "app.manage",
     }
 )
 
@@ -304,9 +305,25 @@ def template_allowed(role: Role, template_key: str) -> bool:
     return capability is None or capability in role.permission_keys
 
 
+def person_has_tools(db: OrmSession, person: Person) -> bool:
+    """Any employee who created or maintains a tool gets a personal operations view."""
+    return bool(
+        db.scalar(
+            select(func.count(Tool.id)).where(
+                Tool.org_id == person.org_id,
+                or_(Tool.creator_id == person.id, Tool.maintainer_id == person.id),
+            )
+        )
+        or 0
+    )
+
+
 def views_for(db: OrmSession, person: Person) -> list[dict]:
     items: list[dict] = []
+    self_assignment: tuple[Assignment, Role] | None = None
     for assignment, role in _assignment_pairs(db, person):
+        if assignment.scope_kind == "SELF" and self_assignment is None:
+            self_assignment = (assignment, role)
         for template_key in role.template_keys:
             if not template_allowed(role, template_key):
                 continue
@@ -337,6 +354,29 @@ def views_for(db: OrmSession, person: Person) -> list[dict]:
             if assignment.scope_kind == "SELF":
                 view.pop("include_descendants")
             items.append(view)
+    if (
+        self_assignment is not None
+        and not any(item["template_key"] == "creator" for item in items)
+        and person_has_tools(db, person)
+    ):
+        assignment, role = self_assignment
+        actions = list(role.permission_keys)
+        if "tool.stats.own" not in actions:
+            actions.append("tool.stats.own")
+        items.append(
+            {
+                "assignment_id": assignment.id,
+                "role_id": role.id,
+                "display_name": role.display_name,
+                "template_key": "creator",
+                "scope_kind": "SELF",
+                "scope_id": person.id,
+                "scope_label": "本人",
+                "components": components_for("creator"),
+                "actions": actions,
+                "etag": f'"{assignment.revision}"',
+            }
+        )
     order = {key: index for index, key in enumerate(TEMPLATE_CAPABILITY)}
     items.sort(key=lambda item: (0 if item["template_key"] == "personal" else 1, order.get(item["template_key"], 99), item["assignment_id"]))
     return items
@@ -355,7 +395,12 @@ def resolve_view(
     role = db.get(Role, assignment.role_id)
     if not active_role(role):
         raise forbidden("当前视角的角色已停用。", "VIEW_UNAVAILABLE")
-    if not template_allowed(role, template_key):  # type: ignore[arg-type]
+    dynamic_creator = (
+        template_key == "creator"
+        and assignment.scope_kind == "SELF"
+        and person_has_tools(db, person)
+    )
+    if not template_allowed(role, template_key) and not dynamic_creator:  # type: ignore[arg-type]
         raise forbidden("当前任职不包含该工作台。", "VIEW_UNAVAILABLE")
     if template_key == "personal" and assignment.scope_kind != "SELF":
         raise forbidden("个人工作台只能使用本人任职。", "VIEW_UNAVAILABLE")
@@ -382,11 +427,13 @@ def audience_departments(
     mode: str,
     owner_dept_id: str,
     selected_ids: list[str] | None = None,
+    departments: list[Department] | None = None,
 ) -> set[str]:
     owner = db.get(Department, owner_dept_id)
     if owner is None:
         return set()
-    departments = orgtree.all_departments(db, owner.org_id)
+    if departments is None:
+        departments = orgtree.all_departments(db, owner.org_id)
     if mode == "OWNER_ONLY":
         return {owner_dept_id}
     if mode == "OWNER_TREE":
@@ -406,6 +453,13 @@ def department_visible_under(
     viewer_dept_id: str | None,
     departments: list[Department] | None = None,
 ) -> bool:
+    """Department-tree visibility: ancestors see everything their descendants see.
+
+    A viewer department can access a resource when its subtree intersects the
+    resource's audience departments. This makes visibility top-down (the root
+    department sees the whole tree; a parent department sees its children) while
+    keeping audience rules (OWNER_ONLY / OWNER_TREE / SELECTED / ORG) intact.
+    """
     if not viewer_dept_id:
         return False
     owner = next(
@@ -419,15 +473,11 @@ def department_visible_under(
         departments = orgtree.all_departments(db, owner.org_id)
     if mode == "ORG":
         return True
-    if mode == "OWNER_ONLY":
-        return viewer_dept_id == owner_dept_id
-    if mode == "OWNER_TREE":
-        return viewer_dept_id == owner_dept_id or owner_dept_id in orgtree.ancestor_ids(
-            departments, viewer_dept_id
-        )
-    if mode == "SELECTED":
-        return viewer_dept_id == owner_dept_id or viewer_dept_id in (selected_ids or [])
-    return False
+    targets = audience_departments(
+        db, mode, owner_dept_id, selected_ids, departments=departments
+    )
+    viewer_subtree = orgtree.subtree_ids(departments, viewer_dept_id)
+    return bool(targets & viewer_subtree)
 
 
 def is_tool_owner(tool: Tool, person: Person) -> bool:

@@ -137,9 +137,16 @@ export type ApiView = {
 
 export type ApiDepartmentMember = {
   person: ApiPersonRef
+  job_title?: string | null
   membership_id: string
   department?: ApiDepartment | null
-  roles?: { assignment_id: string; role_id: string; display_name: string; scope_label: string }[]
+  roles?: {
+    assignment_id: string
+    role_id: string
+    display_name: string
+    scope_label: string
+    scope_kind?: string
+  }[]
   valid_from?: string
   valid_to?: string | null
 }

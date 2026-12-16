@@ -149,8 +149,11 @@ def _role_summaries(db: OrmSession, person_id: str) -> list[dict]:
                 "role_id": role.id,
                 "display_name": role.display_name,
                 "scope_label": access.scope_label(db, assignment),
+                "scope_kind": assignment.scope_kind,
             }
         )
+    # Management / extra roles first; the baseline SELF staff row stays last.
+    result.sort(key=lambda item: (1 if item["scope_kind"] == "SELF" else 0, item["assignment_id"]))
     return result
 
 
@@ -304,6 +307,7 @@ def list_members(
         items.append(
             {
                 "person": brief_person(member),
+                "job_title": member.job_title,
                 "membership_id": membership.id,
                 "department": brief_department(member_department),
                 "roles": _role_summaries(db, membership.person_id),

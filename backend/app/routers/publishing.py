@@ -1040,6 +1040,8 @@ def create_transfer(
     target = db.get(Department, payload.new_department_id)
     if target is None or target.org_id != person.org_id or target.status != "ACTIVE":
         raise invalid("目标部门不存在或已停用。")
+    if not access.assignment_covers_department(db, assignment, target.id):
+        raise forbidden("目标部门超出当前任职范围。", "OUT_OF_SCOPE")
     recipient = db.get(Person, payload.new_maintainer_id)
     if recipient is None or recipient.org_id != person.org_id:
         raise invalid("接收维护人不存在。")

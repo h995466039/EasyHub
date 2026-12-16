@@ -1,10 +1,7 @@
 """Read-side catalog helpers shared by search, rankings and dashboards."""
-
 from __future__ import annotations
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
-
 from ..models import Department, Person, Tool
 from . import access, orgtree
 
@@ -14,21 +11,21 @@ def audience_visible(
     viewer_dept_id: str | None,
     departments: list[Department],
 ) -> bool:
+    """Top-down visibility: a department sees resources targeted at its subtree."""
     if not viewer_dept_id:
         return False
     mode = tool.audience_mode
     if mode == "ORG":
         return True
+    viewer_subtree = orgtree.subtree_ids(departments, viewer_dept_id)
     if mode == "OWNER_ONLY":
-        return viewer_dept_id == tool.owner_dept_id
+        return tool.owner_dept_id in viewer_subtree
     if mode == "OWNER_TREE":
-        return viewer_dept_id == tool.owner_dept_id or tool.owner_dept_id in orgtree.ancestor_ids(
-            departments, viewer_dept_id
-        )
+        targets = orgtree.subtree_ids(departments, tool.owner_dept_id)
+        return bool(targets & viewer_subtree)
     if mode == "SELECTED":
-        return viewer_dept_id == tool.owner_dept_id or viewer_dept_id in (
-            tool.audience_department_ids or []
-        )
+        targets = {tool.owner_dept_id} | set(tool.audience_department_ids or [])
+        return bool(targets & viewer_subtree)
     return False
 
 

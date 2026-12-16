@@ -132,6 +132,19 @@ function formatDate(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('zh-CN')
 }
 
+function primaryRoles(member: ApiDepartmentMember) {
+  const roles = member.roles || []
+  const management = roles.filter(
+    role => !(role.display_name === '员工' && role.scope_label === '本人'),
+  )
+  return management.length ? management : roles
+}
+
+function roleLabel(role: { display_name: string; scope_label: string }) {
+  if (!role.scope_label || role.scope_label === '本人') return role.display_name
+  return `${role.display_name} · ${role.scope_label}`
+}
+
 onMounted(() => { void loadTree() })
 watch(() => view.value?.assignment_id, () => { selectedId.value = ''; newParentId.value = ''; void loadTree() })
 </script>
@@ -210,15 +223,18 @@ watch(() => view.value?.assignment_id, () => { selectedId.value = ''; newParentI
           <div v-for="member in members" :key="member.membership_id" class="member-row row">
             <span class="avatar">{{ (member.person.display_name || member.person.name || '?').slice(0, 1) }}</span>
             <span class="grow">
-              <strong>{{ member.person.display_name || member.person.name }}</strong>
+              <strong>
+                {{ member.person.display_name || member.person.name }}
+                <em v-if="member.job_title" class="job-title">{{ member.job_title }}</em>
+              </strong>
               <small>
                 {{ member.department?.name || selected?.name || '—' }}
                 <template v-if="member.valid_from"> · 入职/任职自 {{ formatDate(member.valid_from) }}</template>
               </small>
             </span>
             <span class="role-list row">
-              <span v-for="role in (member.roles || [])" :key="role.assignment_id" class="role-chip">
-                {{ role.display_name }}<small v-if="role.scope_label"> · {{ role.scope_label }}</small>
+              <span v-for="role in primaryRoles(member)" :key="role.assignment_id" class="role-chip">
+                {{ roleLabel(role) }}
               </span>
             </span>
           </div>
@@ -255,6 +271,7 @@ watch(() => view.value?.assignment_id, () => { selectedId.value = ''; newParentI
 .role-list{gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .role-chip{font-size:12px;padding:3px 8px;border-radius:999px;background:#f1f5fb;color:#3f5878}
 .role-chip small{color:#7b8aa0}
+.job-title{font-style:normal;font-weight:500;font-size:12px;color:var(--muted);margin-left:6px}
 .empty{padding:34px 16px;text-align:center;color:var(--muted);display:grid;justify-items:center;gap:8px}
 .empty-note{padding:16px;text-align:center}
 .error-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:#fff1ef;color:#9c3424;margin-bottom:14px}

@@ -136,3 +136,102 @@ def test_root_minister_keeps_organization_scope(api):
     )
     assert organization.status_code == 200, organization.text
     assert organization.json()["scope"]["kind"] == "ROOT"
+
+
+def test_market_visibility_is_top_down_by_department_tree(api):
+    def listed(person_id: str) -> set[str]:
+        api.login(person_id)
+        return {
+            item["id"]
+            for item in api.get("/tools", params={"limit": 100}).json()["items"]
+        }
+
+    employee_dev = listed("p_lin")       # 路由器维护部员工
+    minister_dev = listed("p_liang")     # 路由器维护部部长
+    minister_ops = listed("p_zhou")      # 维护系统部部长
+    minister_dcn = listed("p_wang")      # DCN园区维护部部长
+    root_minister = listed("p_shen")     # 数据通信维护部部长（根部门）
+
+    # 同部门内部长至少能看到本部门员工能看到的所有工具。
+    assert employee_dev <= minister_dev
+    # 根部门部长覆盖整棵部门树，应看到全部已上架工具（8 个夹具工具）。
+    assert len(root_minister) == 8
+    assert employee_dev | minister_ops | minister_dcn <= root_minister
+    # 不同子部门仍按受众看到各自的工具集合。
+    assert "t_excel" in minister_ops and "t_excel" not in minister_dev
+    assert "t_code" in minister_dev and "t_code" not in minister_ops
+
+
+def test_employee_with_published_tool_gets_personal_operations_view(api):
+    # p_sun 是基础员工角色，但发布了 t_pdf 工具。
+    api.login("p_sun")
+    views = api.get("/me/views").json()["items"]
+    creator = next(view for view in views if view["template_key"] == "creator")
+    assert creator["scope_kind"] == "SELF"
+    assert "tool.stats.own" in creator["actions"]
+    dashboard = api.get(
+        "/dashboards/creator", headers={"X-Assignment-Id": creator["assignment_id"]}
+    )
+    assert dashboard.status_code == 200, dashboard.text
+    metrics = {item["key"]: item for item in dashboard.json()["metrics"]}
+    assert metrics["listed_tools"]["value"] == 1
+
+    # 没有发布过工具的员工不会看到个人运营视角。
+    api.login("p_r1")
+    plain_views = api.get("/me/views").json()["items"]
+    assert {view["template_key"] for view in plain_views} == {"personal"}
+
+    # 发布工具后自动出现个人运营视角。
+    api.login("p_r1")
+    created = api.post("/tools", json={"kind": "SKILL", "name": "个人运营测试工具"}).json()
+    assert created["tool_id"]
+    new_views = api.get("/me/views").json()["items"]
+    creator_view = next(view for view in new_views if view["template_key"] == "creator")
+    dashboard = api.get(
+        "/dashboards/creator", headers={"X-Assignment-Id": creator_view["assignment_id"]}
+    )
+    assert dashboard.status_code == 200, dashboard.text
+
+
+def test_global_app_and_tool_transfer_scope_are_root_only_or_subtree(api):
+    # 子部门部长不能管理其他部门的开放平台应用。
+    api.login("p_zhou")
+    apps = api.get("/applications").json()["items"]
+    assert all(item["id"] != "app_1" for item in apps)
+    denied = api.post("/applications/app_1/rotate-key", headers={"Idempotency-Key": "hier-app-rotate"})
+    assert denied.status_code == 404
+    # 工具移交给其他部门时目标必须在当前部长管辖的部门树范围内。
+    transfer = api.post(
+        "/tools/t_excel/transfers",
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+        json={
+            "new_department_id": "dep_dev",
+            "new_maintainer_id": "p_lin",
+            "audience": {"mode": "OWNER_ONLY"},
+            "reason": "越权移交测试",
+        },
+    )
+    assert transfer.status_code == 403
+    assert transfer.json()["code"] == "OUT_OF_SCOPE"
+
+    api.login("p_shen")
+    apps_root = api.get("/applications").json()["items"]
+    assert any(item["id"] == "app_1" for item in apps_root)
+
+
+def test_member_listing_shows_highest_role_and_job_title(api):
+    api.login("p_zhou")
+    response = api.get(
+        "/departments/dep_ops/members",
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+    )
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    zhou = next(item for item in items if item["person"]["id"] == "p_zhou")
+    assert zhou["job_title"] == "维护系统部部长"
+    assert zhou["roles"][0]["display_name"] == "部长"
+    assert zhou["roles"][0]["scope_label"] == "维护系统部及下级"
+    assert zhou["roles"][-1]["display_name"] == "员工"
+    sun = next(item for item in items if item["person"]["id"] == "p_sun")
+    assert sun["roles"][0]["display_name"] in {"员工", "创作者"}
+    assert sun["roles"][0]["scope_kind"] == "SELF"

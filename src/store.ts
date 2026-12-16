@@ -60,7 +60,7 @@ export function setApiView(view: import('./api/types').ApiView | string) {
 }
 export const apiTemplateLabels: Record<string, string> = {
   personal: '个人驾驶舱',
-  creator: '创作者驾驶舱',
+  creator: '个人运营驾驶舱',
   department: '部门驾驶舱',
   organization: '组织驾驶舱',
   operations: '运营驾驶舱',
@@ -161,7 +161,13 @@ export async function loadApi(): Promise<boolean> {
       )[0] || views.items[0]
       if (preferred) setApiView(preferred)
     }
-    apiRole.value = views.items[0]?.display_name || '员工'
+    const rolePriority: Record<string, number> = {
+      organization: 0, department: 0, platform: 1, application: 2, operations: 3, creator: 4, personal: 5,
+    }
+    const primaryView = [...views.items].sort(
+      (a, b) => (rolePriority[a.template_key] ?? 9) - (rolePriority[b.template_key] ?? 9),
+    )[0]
+    apiRole.value = primaryView?.display_name || '员工'
     const [result, myTools, favorites, myReviews, notifications, draftPage] = await Promise.all([
       listTools({ limit: 100 }),
       getMyTools(),

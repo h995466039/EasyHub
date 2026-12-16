@@ -317,7 +317,9 @@ stateDiagram-v2
 | `SELECTED` | 所有者 + 明确选择的 ACTIVE 部门 | 跨团队定向 |
 | `ORG` | 组织根下全部 ACTIVE 部门 | 全组织 |
 
-`tools` 有自己的受众，`tool_versions` 也有版本级受众；两者都需通过才可见。`access.audience_departments` 计算目标集合，`department_visible_under` 做单部门判断。
+`tools` 有自己的受众，`tool_versions` 也有版本级受众；两者都需通过才可见。`access.audience_departments` 计算目标集合，`department_visible_under` 按部门树自上而下判断可见性：查看部门的子树与受众部门集合有交集即可见（根部门可见整棵部门树，上级部门覆盖下级，同级不越权）。
+
+所有员工默认有个人驾驶舱；`views_for` 会为创建或维护过任意工具的 SELF 任职动态附加 `creator`（个人运营）视角，无需额外角色分配。
 
 ### 4.5 关键不变量
 

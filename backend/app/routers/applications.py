@@ -104,10 +104,17 @@ def _app_or_404(db: OrmSession, app_id: str, person: Person) -> Application:
     return app
 
 
+def _is_app_admin(db: OrmSession, person: Person) -> bool:
+    return any(
+        assignment.scope_kind == "ROOT"
+        for assignment in access.permission_assignments(db, person, "app.manage")
+    )
+
+
 def _owner_or_admin(db: OrmSession, person: Person, app: Application) -> None:
     if app.owner_id == person.id:
         return
-    if access.permission_assignments(db, person, "app.manage"):
+    if _is_app_admin(db, person):
         return
     raise not_found("应用不存在或不可见。")
 
@@ -209,8 +216,8 @@ def create_application(
             or department.status != "ACTIVE"
         ):
             raise invalid("应用所属部门不存在或已停用。")
-        if department.id != access.primary_department(db, person).id and not access.permission_assignments(
-            db, person, "app.manage"
+        if department.id != access.primary_department(db, person).id and not _is_app_admin(
+            db, person
         ):
             raise forbidden("只能以本人主属部门登记应用。", "OUT_OF_SCOPE")
     if department is None:
@@ -248,7 +255,7 @@ def list_applications(
     db: OrmSession = Depends(get_db),
     person: Person = Depends(get_current_person),
 ):
-    is_admin = bool(access.permission_assignments(db, person, "app.manage"))
+    is_admin = _is_app_admin(db, person)
     stmt = select(Application).where(Application.org_id == person.org_id)
     if not is_admin:
         stmt = stmt.where(Application.owner_id == person.id)

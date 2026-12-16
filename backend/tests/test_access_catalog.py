@@ -12,7 +12,7 @@ def test_me_and_views(api):
     assert me["organization"]["time_zone"] == "Asia/Shanghai"
     assert me["upload_policy"]["max_bytes"] > 0
     views = api.get("/me/views").json()["items"]
-    assert {view["template_key"] for view in views} == {"personal", "department", "operations"}
+    assert {view["template_key"] for view in views} == {"personal", "creator", "department", "operations"}
     department_view = next(view for view in views if view["template_key"] == "department")
     assert department_view["scope_label"] == "维护系统部及下级"
     assert "ops.department" in department_view["actions"]

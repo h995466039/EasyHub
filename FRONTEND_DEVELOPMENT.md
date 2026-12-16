@@ -151,7 +151,7 @@ cd backend
 python -m e2e.frontend_e2e
 ```
 
-脚本 `backend/e2e/frontend_e2e.py` 自动在 `127.0.0.1:8000` 启动一次性 FastAPI 后端（全新 SQLite 夹具）并在 `127.0.0.1:5173` 启动 `npm run dev:api`，然后用 Playwright（Chrome channel，回退 Chromium）真实点击 Vue 页面并校验文字、状态变化与真实文件下载。当前 11 个用例 / 47 个步骤，报告写入 `backend/e2e/frontend_real_report.md`、`backend/e2e/frontend-real/report.json` 与 27 张截图（含发布全流程、退回重提与七类驾驶舱入口）。
+脚本 `backend/e2e/frontend_e2e.py` 自动在 `127.0.0.1:8000` 启动一次性 FastAPI 后端（全新 SQLite 夹具）并在 `127.0.0.1:5173` 启动 `npm run dev:api`，然后用 Playwright（Chrome channel，回退 Chromium）真实点击 Vue 页面并校验文字、状态变化与真实文件下载。当前 12 个用例 / 50 个步骤，报告写入 `backend/e2e/frontend_real_report.md`、`backend/e2e/frontend-real/report.json` 与 29 张截图（含发布全流程、退回重提、七类驾驶舱入口、权限/可见性与成员角色显示）。
 
 ---
 

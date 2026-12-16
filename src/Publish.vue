@@ -34,20 +34,38 @@ const pendingFile = ref<File | null>(null)
 const ownDept = computed(() => apiMe.value?.department?.name || me.value.domain)
 const scope = computed(()=>({domain: apiMode ? ownDept.value : (selected.value?.domain ?? me.value.domain),limited:d.audience!=='ORG',audience:d.audience,targets:d.targets}))
 const others = domains.filter(t=>t!==scope.value.domain)
-const deptChoices = computed(() =>
-  apiMode
-    ? apiDepartments.value.filter(dept => dept.name !== ownDept.value).map(dept => dept.name)
-    : others,
-)
+const deptChoices = computed(() => {
+  if (!apiMode) return others
+  const departments = apiDepartments.value
+  const own = departments.find(dept => dept.name === ownDept.value)
+  const ownPath = own?.path_ids || (own ? [own.id] : [])
+  return departments
+    .filter(dept => dept.name !== ownDept.value && !ownPath.includes(dept.id))
+    .map(dept => dept.name)
+})
 const apiVisibility = computed(() => {
   if (d.audience === 'ORG') return '全部门'
   if (d.audience === 'OWNER_ONLY') return ownDept.value
   if (d.audience === 'OWNER_TREE') return `${ownDept.value}及下级`
   return [ownDept.value, ...d.targets].join('、')
 })
-const apiReviewScope = computed(() =>
-  d.audience === 'ORG' || d.audience === 'SELECTED' ? '数据通信维护部' : ownDept.value,
-)
+const apiReviewScope = computed(() => {
+  const departments = apiDepartments.value
+  const own = departments.find(dept => dept.name === ownDept.value)
+  const root = departments.find(dept => !dept.parent_id)
+  if (d.audience === 'ORG') return root?.name || '数据通信维护部'
+  if (d.audience === 'OWNER_ONLY' || d.audience === 'OWNER_TREE') return ownDept.value
+  const targets = [own, ...d.targets.map(name => departments.find(dept => dept.name === name))]
+    .filter((dept): dept is ApiDepartment => Boolean(dept))
+  if (!targets.length) return ownDept.value
+  let common = [...(targets[0].path_ids || [targets[0].id])]
+  for (const target of targets.slice(1)) {
+    const path = target.path_ids || [target.id]
+    common = common.filter(id => path.includes(id))
+  }
+  const lca = departments.find(dept => dept.id === common[common.length - 1])
+  return lca?.name || ownDept.value
+})
 const busy = ref(false)
 const error = ref('')
 const form = ref<HTMLFormElement>()

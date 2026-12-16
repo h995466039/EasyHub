@@ -50,7 +50,7 @@ export function teamIndex(personId?: string | null, displayName?: string | null)
 
 const domainAliases: Record<string, Domain> = {
   路由器维护部: '路由器维护部',
-  数据通信维护部: '路由器维护部',
+  数据通信维护部: '数据通信维护部',
   维护系统部: '维护系统部',
   DCN园区维护部: 'DCN园区维护部',
 }
