@@ -542,7 +542,7 @@ ApiLogin
 | `OrgAdmin.vue` | API 模式部门树/成员/新增子部门 | 已接 |
 | `Rankings.vue` | API 模式排行榜（工具/贡献者/部门） | 已接 |
 | `Approvals.vue` | API 模式审核中心 | 已接 |
-| `Publish.vue` | 三步发布表单 | **未接**，API 模式隐藏 |
+| `Publish.vue` | 三步发布表单 | 已接（API 模式：草稿/附件/预览/提交/退回重提） |
 | `DemoBar.vue` | 演示模式控制 | 仅 demo |
 | `ApiLogin` 之外 | `CommandDeck`、`AreaPicker`、`ResourceCard` 等 | 通用 UI |
 
@@ -662,7 +662,7 @@ E2E 报告：`backend/e2e/report/report.html`；前端 API 截图：`backend/e2e
 
 1. **SSO 未实现**：当前是预置账号密码登录 + 本地 dev-login；必须接 OIDC/CAS/网关头。
 2. **真实组织数据未自动导入**：`seed.py` 只是演示；需要 HR 导入。
-3. **前端未接页面**：驾驶舱/排行/发布（审核中心、部门树/系统管理已在 API 模式接入）；若业务需要，必须先补。
+3. **前端未接页面**：驾驶舱（发布、草稿箱、审核中心、部门树/系统管理已在 API 模式接入）；若业务需要，必须先补。
 4. **测试环境凭据/预置密码/演示数据不能复用**。
 
 ### P1（上线质量）

@@ -12,7 +12,7 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiCanCreate } from './store'
 import Approvals from './Approvals.vue'
 import OrgAdmin from './OrgAdmin.vue'
 import Rankings from './Rankings.vue'
@@ -102,7 +102,7 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
-          <button v-if="!apiMode" class="primary launch" aria-label="发布工具" title="发布工具" @click="publish()"><Plus :size="19"/><span>发布工具</span></button>
+          <button v-if="!apiMode || apiCanCreate" class="primary launch" aria-label="发布工具" title="发布工具" @click="publish()"><Plus :size="19"/><span>发布工具</span></button>
           <button class="icon-btn theme-switch" :title="dark?'切换浅色主题':'切换夜航主题'" :aria-label="dark?'切换浅色主题':'切换夜航主题'" @click="dark=!dark"><component :is="dark?Sun:Moon" :key="String(dark)" :size="19"/></button>
           <div class="anchor" @click.stop>
             <button class="icon-btn bell" :class="{dot:unread}" aria-label="通知" title="通知" @click="toggle('notices')"><Bell :size="21"/></button>

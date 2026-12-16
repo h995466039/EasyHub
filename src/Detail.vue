@@ -160,6 +160,16 @@ async function acquire() {
       <button v-else-if="!confirm" class="row" @click="confirm=true"><Archive :size="16"/>归档工具</button>
       <div class="row form-actions" v-else><span>归档后将从集市和榜单移除</span><button @click="confirm=false">取消</button><button class="secondary" @click="item.status='已归档';closeModal();toast('工具已归档')">确认归档</button></div>
     </div>
+    <div class="owner" v-else-if="apiMode && owner && tab==='使用说明'">
+      <p class="minor" v-if="item.status==='待审核'">等待独立审核人处理</p>
+      <template v-else-if="item.status==='已退回'">
+        <p v-if="item.reason">退回原因：{{ item.reason }}</p>
+        <button class="secondary" @click="publish(item)">编辑后重新提交</button>
+      </template>
+      <template v-else-if="item.status==='已归档'">
+        <button class="secondary" @click="publish(item)">重新提交审核</button>
+      </template>
+    </div>
   </section>
 </template>
 <style scoped>

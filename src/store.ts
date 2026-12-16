@@ -9,9 +9,11 @@ import { applyOrg, initialOrg, planChange, type OrgChange } from './organization
 import type { Draft, Area } from './model'
 import { canReview, contributors, isVisible, type Entry, type Hub, type Kind, type Sort } from './model'
 import { apiMode, devPerson } from './api/config'
-import { ensureSession, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getViews, listTools, loginUsername, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
+import { deleteVersion, ensureSession, getDrafts, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getVersion, getViews, listDomains, listTools, loginUsername, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
 import { applyDetail, applyReviews, syncPerson, toEntry, toEntryFromBrief, toNotice } from './api/adapters'
 import { removeReview, upsertReview } from './api/client'
+import { draftFromVersion, kindFromApi, stepFromApi } from './publishApi'
+import type { ApiDraftItem } from './api/types'
 import { domains } from './model'
 
 export { apiMode } from './api/config'
@@ -35,6 +37,11 @@ export const apiError = ref('')
 export const apiRole = ref('')
 export const apiPersonName = ref('')
 export const apiViews = ref<import('./api/types').ApiView[]>([])
+export const apiDraftItems = ref<ApiDraftItem[]>([])
+export const apiMe = ref<import('./api/types').ApiMe | null>(null)
+export const apiCanCreate = computed(() =>
+  apiViews.value.some(view => view.actions?.includes('tools.create')),
+)
 export const apiReviewerView = computed(() =>
   apiViews.value.find(view => view.actions?.includes('release.review')) || null,
 )
@@ -96,6 +103,8 @@ export async function logoutApi(): Promise<void> {
   hub.entries = []
   hub.notices = []
   apiViews.value = []
+  apiDraftItems.value = []
+  apiMe.value = null
   apiRole.value = ''
   apiPersonName.value = ''
   detailCache.clear()
@@ -107,21 +116,28 @@ export async function loadApi(): Promise<boolean> {
   apiError.value = ''
   try {
     const person = await getMe()
+    apiMe.value = person
     apiPersonName.value = person.display_name
     hub.uid = syncPerson(person)
     const views = await getViews()
     apiViews.value = views.items
     apiRole.value = views.items[0]?.display_name || '员工'
-    const [result, myTools, favorites, myReviews, notifications] = await Promise.all([
+    const [result, myTools, favorites, myReviews, notifications, draftPage] = await Promise.all([
       listTools({ limit: 100 }),
       getMyTools(),
       getFavorites(),
       getMyReviews(),
       getNotifications(),
+      getDrafts(),
     ])
+    apiDraftItems.value = draftPage.items || []
     const byId = new Map<string, Entry>()
     for (const card of result.items) byId.set(card.id, toEntry(card, hub.uid))
-    for (const card of myTools.items) byId.set(card.id, toEntry(card, hub.uid))
+    for (const card of myTools.items) {
+      // Unsubmitted drafts live in 草稿箱; returned/pending tools stay in 我的发布.
+      if (card.status === 'DRAFT' && !card.pending_version && !card.returned_reason) continue
+      byId.set(card.id, toEntry(card, hub.uid))
+    }
     for (const card of favorites.items) {
       const entry = toEntry(card, hub.uid)
       entry.savers = [hub.uid]
@@ -251,7 +267,34 @@ export const bookmarks = computed(() => library.value.filter(e => e.savers.inclu
 export const notices = computed(() => hub.notices.filter(n => n.uid === hub.uid))
 export const page = ref<'驾驶舱' | '工具集市' | '排行榜' | '我的空间' | '审核中心' | '系统管理'>(apiMode?'工具集市':'驾驶舱')
 export const space = ref<'我的发布' | '草稿箱' | '我的收藏' | '我的评价'>('我的发布')
-export const drafts = computed(()=> (hub.drafts ?? []).filter(d=>d.uid===hub.uid))
+export const drafts = computed<Draft[]>(() => {
+  if (!apiMode) return (hub.drafts ?? []).filter(d => d.uid === hub.uid)
+  return apiDraftItems.value.map(item => ({
+    id: item.version_id,
+    uid: hub.uid,
+    targetId: item.tool_id,
+    time: Date.parse(item.updated_at || '') || Date.now(),
+    step: stepFromApi(item.step),
+    kind: kindFromApi(item.kind),
+    name: item.name || '未命名工具',
+    version: '',
+    desc: '',
+    instructions: '',
+    tags: '',
+    area: '综合办公',
+    manifest: { environment: '', access: '', fields: [] },
+    mode: 'url',
+    url: '',
+    audience: 'OWNER_ONLY',
+    targets: [],
+    api: {
+      toolId: item.tool_id,
+      versionId: item.version_id,
+      revision: item.revision,
+      etag: item.etag || `"${item.revision}"`,
+    },
+  }))
+})
 export const activeDraft = ref<Draft>()
 export const area = ref<Area | ''>('')
 export const catalog=computed(()=>hub.catalog ?? defaultCatalog)
@@ -342,8 +385,30 @@ export function closeModal() {
   modal.value = ''; selected.value = undefined; activeDraft.value=undefined
   if (location.hash.startsWith('#tool/')) replaceHash('')
 }
-export function publish(e?: Entry) {
-  if (apiMode) { toast('API 模式的发布表单将在下一阶段接入'); return }
+export async function refreshDrafts() {
+  if (!apiMode) return
+  try {
+    const page = await getDrafts()
+    apiDraftItems.value = page.items || []
+  } catch { /* Keep the last readable list. */ }
+}
+export async function publish(e?: Entry) {
+  if (apiMode) {
+    const fit = areaInfo(!e && area.value ? area.value : (e ? businessArea(e) : '综合办公')).id
+    if (e) {
+      const target = apiDraftItems.value.find(item => item.tool_id === e.id)
+      const draft = target && drafts.value.find(d => d.api?.versionId === target.version_id)
+      if (!draft) { toast('未找到可编辑草稿，请刷新后重试'); return }
+      await resumeDraft(draft)
+      return
+    }
+    const draft = makeDraft(hub.uid)
+    draft.area = fit
+    activeDraft.value = draft
+    selected.value = undefined
+    modal.value = 'publish'
+    return
+  }
   if (e && (e.author!==hub.uid || !['已退回','已归档'].includes(e.status))) return
   const saved = e && drafts.value.find(d=>d.targetId===e.id)
   if (saved) return resumeDraft(saved)
@@ -351,7 +416,24 @@ export function publish(e?: Entry) {
   activeDraft.value.area=areaInfo(!e && area.value?area.value:activeDraft.value.area).id
   selected.value = e; modal.value = 'publish'
 }
-export function resumeDraft(d:Draft) {
+export async function resumeDraft(d:Draft) {
+  if (apiMode) {
+    const meta = d.api
+    if (!meta) return
+    try {
+      const [version, domainPage] = await Promise.all([
+        getVersion(meta.versionId),
+        listDomains(),
+      ])
+      selected.value = mine.value.find(e => e.id === meta.toolId)
+      const ownDeptName = apiMe.value?.department?.name || me.value.domain
+      activeDraft.value = draftFromVersion(version, hub.uid, domainPage.items || [], ownDeptName)
+      modal.value = 'publish'
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '草稿加载失败')
+    }
+    return
+  }
   if (d.uid!==hub.uid) return
   selected.value=mine.value.find(e=>e.id===d.targetId)
   activeDraft.value={...JSON.parse(JSON.stringify(d)), area:areaInfo(d.area).id}
@@ -362,7 +444,19 @@ export function commitPreview(next:Hub) {
   catch { throw Error('未能保存：请检查本地存储空间，或减小附件后重试') }
   Object.assign(hub,next)
 }
-export function deleteDraft(id:string) {
+export async function deleteDraft(id:string) {
+  if (apiMode) {
+    const target = apiDraftItems.value.find(item => item.version_id === id)
+    if (!target) return
+    try {
+      await deleteVersion(id, target.etag || `"${target.revision}"`)
+      toast('已删除草稿')
+      await refreshDrafts()
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '草稿删除失败')
+    }
+    return
+  }
   if (!drafts.value.some(d=>d.id===id)) return
   try { commitPreview({...hub,drafts:hub.drafts?.filter(d=>d.id!==id)}); toast('已删除草稿') }
   catch { toast('草稿删除失败，请检查本地存储') }

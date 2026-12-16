@@ -1,10 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ArrowLeft, ArrowRight, Check, FileUp, Link2, Save, Send, ShieldCheck, Users, X } from 'lucide-vue-next'
-import { areas, audiences, domains, extraFields, reviewScope, types, visibility, type Kind } from './model'
-import { activeDraft, me, selected, storeDraft } from './store'
+import { audiences, domains, extraFields, reviewScope, types, visibility, type Kind } from './model'
+import { activeDraft, apiMe, closeModal, loadApi, me, mine, refreshDrafts, selected, storeDraft, toast, toSpace } from './store'
 import { validateDraft } from './submission'
-import { mine, catalog,areaInfo } from './store'
+import { catalog, areaInfo } from './store'
+import { apiMode } from './api/config'
+import {
+  createTool,
+  listDepartments,
+  listDomains,
+  patchVersion,
+  submitPreview,
+  submitVersion,
+  uploadArtifact,
+} from './api/client'
+import { kindToApi, payloadFromDraft } from './publishApi'
+import type { ApiDepartment, ApiDomain } from './api/types'
 import AppIcon from './AppIcon.vue'
 
 const d = activeDraft.value!
@@ -16,11 +28,43 @@ const examples: Record<Kind,string[]> = {
   小工具:['如：Windows、macOS','如：解压后打开 index.html'],
   脚本:['如：Python 3.12','如：pandas；无依赖填「无」','如：只在指定目录生成新文件'],
 }
-const scope = computed(()=>({domain:selected.value?.domain ?? me.value.domain,limited:d.audience!=='ORG',audience:d.audience,targets:d.targets}))
+const apiDomains = ref<ApiDomain[]>([])
+const apiDepartments = ref<ApiDepartment[]>([])
+const pendingFile = ref<File | null>(null)
+const ownDept = computed(() => apiMe.value?.department?.name || me.value.domain)
+const scope = computed(()=>({domain: apiMode ? ownDept.value : (selected.value?.domain ?? me.value.domain),limited:d.audience!=='ORG',audience:d.audience,targets:d.targets}))
 const others = domains.filter(t=>t!==scope.value.domain)
+const deptChoices = computed(() =>
+  apiMode
+    ? apiDepartments.value.filter(dept => dept.name !== ownDept.value).map(dept => dept.name)
+    : others,
+)
+const apiVisibility = computed(() => {
+  if (d.audience === 'ORG') return '全部门'
+  if (d.audience === 'OWNER_ONLY') return ownDept.value
+  if (d.audience === 'OWNER_TREE') return `${ownDept.value}及下级`
+  return [ownDept.value, ...d.targets].join('、')
+})
+const apiReviewScope = computed(() =>
+  d.audience === 'ORG' || d.audience === 'SELECTED' ? '数据通信维护部' : ownDept.value,
+)
 const busy = ref(false)
 const error = ref('')
 const form = ref<HTMLFormElement>()
+
+const ALLOWED_EXTENSIONS = ['.zip', '.md', '.txt', '.json', '.py', '.js', '.yml', '.yaml']
+
+onMounted(async () => {
+  if (!apiMode) return
+  try {
+    const [domainPage, deptPage] = await Promise.all([listDomains(), listDepartments()])
+    apiDomains.value = domainPage.items || []
+    apiDepartments.value = deptPage.items || []
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '发布配置加载失败'
+  }
+})
+
 function switchType(kind:Kind) {
   fields[d.kind]=d.manifest.fields
   d.kind=kind; d.manifest.fields=fields[kind] ?? []; error.value=''
@@ -31,22 +75,127 @@ async function move(step:number, reason='') {
   form.value?.closest('dialog')?.scrollTo(0,0)
   form.value?.querySelector<HTMLElement>('.step')?.focus({preventScroll:true})
 }
+function localIssue() {
+  if (!apiMode) return validateDraft(d, me.value, mine.value, d.step)
+  const issue = validateDraft(d, me.value, mine.value, Math.min(d.step, 1))
+  if (issue) return issue
+  if (d.step === 2 && d.audience === 'SELECTED' && !d.targets.length) {
+    return { step: 2, message: '请至少选择一个其他团队' }
+  }
+  return undefined
+}
 function submit() {
   if (busy.value) return
-  const issue=validateDraft(d,me.value,mine.value,d.step)
+  const issue=localIssue()
   if (issue) return move(issue.step,issue.message)
   if (d.step<2) return move(d.step+1)
-  save(true)
+  void save(true)
 }
 function save(send:boolean) {
+  if (apiMode) return saveApi(send)
   try { storeDraft(d,send) }
   catch (e) { error.value=e instanceof Error?e.message:'保存失败，请稍后重试' }
+}
+async function persistApiDraft() {
+  let artifactId = d.api?.artifactId
+  if (d.mode === 'file') {
+    if (pendingFile.value) {
+      const uploaded = await uploadArtifact(pendingFile.value)
+      artifactId = uploaded.id
+      pendingFile.value = null
+      d.file = { kind: 'file', name: uploaded.filename, data: 'uploaded' }
+    }
+    if (!artifactId) throw new Error('请先上传工具附件')
+  } else {
+    artifactId = undefined
+  }
+  const areaTitle = areaInfo(d.area).title
+  const body = payloadFromDraft(d, {
+    areaTitle,
+    domains: apiDomains.value,
+    departments: apiDepartments.value,
+    artifactId,
+  })
+  let toolId = d.api?.toolId
+  let versionId = d.api?.versionId
+  let etag = d.api?.etag
+  if (!toolId || !versionId) {
+    const created = await createTool({ kind: kindToApi(d.kind) })
+    toolId = created.tool_id
+    versionId = created.version_id
+    etag = `"${created.revision}"`
+    d.targetId = toolId
+    d.api = {
+      toolId,
+      versionId,
+      revision: created.revision,
+      etag,
+      artifactId,
+      artifactName: d.file?.name,
+    }
+  }
+  const patched = await patchVersion(versionId, etag!, body)
+  d.api = {
+    toolId,
+    versionId,
+    revision: patched.revision,
+    etag: patched.etag || `"${patched.revision}"`,
+    artifactId: patched.source?.artifact_id || artifactId,
+    artifactName: patched.artifact?.filename || d.file?.name,
+  }
+  return { toolId, versionId, revision: patched.revision, etag: d.api.etag }
+}
+async function saveApi(send: boolean) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const saved = await persistApiDraft()
+    if (!send) {
+      toast('草稿已保存到服务器')
+      await refreshDrafts()
+      return
+    }
+    const preview = await submitPreview(saved.versionId)
+    if (!preview.can_submit) {
+      error.value = preview.blockers.map(item => item.message).join('；') || '提交信息不完整，请检查后重试'
+      return
+    }
+    await submitVersion(
+      saved.versionId,
+      saved.etag,
+      preview.preview_id,
+      Boolean(preview.ownership_changed),
+    )
+    toast('已提交审核')
+    await loadApi()
+    closeModal()
+    toSpace('我的发布')
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '保存或提交失败，请稍后重试'
+  } finally {
+    busy.value = false
+  }
 }
 function attach(event:Event) {
   const input=event.target as HTMLInputElement
   const file=input.files?.[0]
   if (!file) return
-  input.value=''; error.value=''; d.file=undefined
+  input.value=''; error.value=''
+  if (apiMode) {
+    const suffix = `.${(file.name.split('.').pop() || '').toLowerCase()}`
+    if (!file.size || file.size > 10 * 1024 * 1024) {
+      error.value='请选择大于 0 字节且不超过 10 MB 的附件'; return
+    }
+    if (!ALLOWED_EXTENSIONS.includes(suffix)) {
+      error.value=`允许的文件类型：${ALLOWED_EXTENSIONS.join('、')}`; return
+    }
+    pendingFile.value = file
+    d.file = { kind:'file', name:file.name, data:'pending' }
+    if (d.api) d.api = { ...d.api, artifactId: undefined, artifactName: undefined }
+    return
+  }
+  d.file=undefined
   if (!file.size || file.size>1024*1024) { error.value='请选择大于 0 字节且不超过 1 MB 的演示文件'; return }
   const reader=new FileReader()
   busy.value=true
@@ -59,7 +208,7 @@ function attach(event:Event) {
 
 <template>
   <form class="publication" ref="form" novalidate @submit.prevent="submit" @input="error=''">
-    <div class="pub-head row"><h2 id="dialog-name">{{ d.targetId?'修改投稿':'发布工具' }}</h2><small>{{ me.name }} · {{ me.domain }}</small></div>
+    <div class="pub-head row"><h2 id="dialog-name">{{ d.targetId?'修改投稿':'发布工具' }}</h2><small>{{ me.name }} · {{ scope.domain }}</small></div>
     <ol class="progress">
       <li v-for="(title,i) in steps" :key="title" :aria-current="i===d.step?'step':undefined" :class="{reached:i<=d.step}">
         <span><Check v-if="i<d.step" :size="14"/><template v-else>{{ i+1 }}</template></span>{{ title }}
@@ -84,7 +233,7 @@ function attach(event:Event) {
           </button>
         </div>
         <input v-if="d.mode==='url'" required v-model.trim="d.url" type="url" placeholder="https://" aria-label="资源链接"/>
-        <div v-else class="row upload"><label>{{ busy?'正在读取…':d.file?.name || '选择本机演示文件（最多 1 MB）' }}<input type="file" :disabled="busy" @change="attach"/></label>
+        <div v-else class="row upload"><label>{{ busy?'正在处理…':d.file?.name || (apiMode ? '选择附件（zip/md/txt/json/py/js/yml/yaml，最多 10 MB）' : '选择本机演示文件（最多 1 MB）') }}<input type="file" :accept="apiMode ? ALLOWED_EXTENSIONS.join(',') : undefined" :disabled="busy" @change="attach"/></label>
           <button type="button" v-if="d.file" class="icon-btn" aria-label="移除文件" @click="d.file=undefined"><X :size="16"/></button>
         </div>
       </div>
@@ -101,10 +250,10 @@ function attach(event:Event) {
       <div><strong>可见范围</strong><div class="choices scopes">
         <button v-for="(text,key) in audiences" :key="key" type="button" :aria-pressed="d.audience===key" @click="d.audience=key;error=''">{{ text }}</button>
       </div></div>
-      <div v-if="d.audience==='SELECTED'" class="teams row"><label v-for="t in others" :key="t"><input type="checkbox" :value="t" v-model="d.targets"/>{{ t }}</label></div>
-      <div class="routing"><div class="row"><Users :size="17"/>可见团队<strong>{{ visibility(scope) }}</strong></div>
-        <div class="row"><ShieldCheck :size="17"/>审核范围<strong>{{ reviewScope(scope) }} · 独立审核</strong></div></div>
-      <small>仅供本机演示，请勿提交敏感内容。审核通过后才会出现在集市。</small>
+      <div v-if="d.audience==='SELECTED'" class="teams row"><label v-for="t in deptChoices" :key="t"><input type="checkbox" :value="t" v-model="d.targets"/>{{ t }}</label></div>
+      <div class="routing"><div class="row"><Users :size="17"/>可见团队<strong>{{ apiMode ? apiVisibility : visibility(scope) }}</strong></div>
+        <div class="row"><ShieldCheck :size="17"/>审核范围<strong>{{ apiMode ? apiReviewScope : reviewScope(scope) }} · 独立审核</strong></div></div>
+      <small>提交后进入独立审核，审核通过后才会出现在集市；请勿提交敏感内容。</small>
     </div>
     <footer>
       <p v-if="error" class="error" role="alert">{{ error }}</p>

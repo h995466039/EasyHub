@@ -20,6 +20,7 @@ import sys
 import time
 import traceback
 import urllib.error
+import zipfile
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -181,6 +182,9 @@ def main() -> int:
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
+    upload_fixture = out_dir / "publish-upload.zip"
+    with zipfile.ZipFile(upload_fixture, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("README.md", "# Easy Hub E2E publish fixture\n")
 
     server = BackendServer(backend, BACKEND_PORT)
     vite = ViteServer(root)
@@ -503,6 +507,183 @@ def main() -> int:
                 finally:
                     context.close()
 
+            def f08():
+                context, page = new_page(browser)
+                try:
+                    login(page, "linlan")
+                    page.locator("header .launch").click()
+                    page.wait_for_selector("dialog[open] .publication")
+                    result.step("林岚点击顶栏『发布工具』打开 API 模式三步发布表单")
+                    page.locator(".publication input[placeholder='如：表格合并助手']").fill("巡检报告生成助手")
+                    page.locator(".publication input[placeholder='1.0.0']").fill("1.0.0")
+                    page.locator(".publication textarea[placeholder='说明适合谁、能解决什么问题']").fill(
+                        "根据设备巡检记录生成标准化巡检报告，支持按站点汇总。"
+                    )
+                    page.locator(".publication .meta-fields select").select_option("网络运维")
+                    page.locator(".publication input[placeholder='用空格或逗号分隔，最多 5 个']").fill("巡检 报告 自动化")
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.publication .progress li[aria-current]')?.innerText.includes('接入说明')"
+                    )
+                    result.step("第 1 步基本信息：SKILL 类型、名称、版本、简介、领域、标签")
+                    result.shot(page, "14-publish-basic")
+
+                    page.locator(".publication .modes button", has_text="上传文件").click()
+                    page.locator(".publication .upload input[type='file']").set_input_files(
+                        str(upload_fixture)
+                    )
+                    page.wait_for_function(
+                        "() => document.querySelector('.publication .upload')?.innerText.includes('publish-upload.zip')"
+                    )
+                    def fill_label(text: str, value: str) -> None:
+                        page.locator(".publication label", has_text=text).locator("input").first.fill(value)
+                    fill_label("适用环境", "Windows 11 维护终端")
+                    fill_label("数据访问声明", "仅读取所选巡检记录文件")
+                    fill_label("适配客户端", "任意支持 SKILL 的助手")
+                    fill_label("输入示例", "一周设备巡检记录")
+                    fill_label("输出示例", "标准化巡检报告")
+                    page.locator(".publication textarea[placeholder='说明安装、配置和使用步骤']").fill(
+                        "选择巡检记录文件，确认站点范围后生成报告并导出。"
+                    )
+                    result.step("第 2 步接入说明：选择附件、填写环境/数据访问/类型必填项和使用说明")
+                    result.shot(page, "15-publish-source")
+
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.publication .progress li[aria-current]')?.innerText.includes('范围确认')"
+                    )
+                    page.locator(".publication .scopes button", has_text="指定团队").click()
+                    page.locator(".publication .teams label", has_text="维护系统部").locator("input").check()
+                    routing = page.locator(".publication .routing").inner_text()
+                    assert "路由器维护部、维护系统部" in routing, routing
+                    assert "数据通信维护部" in routing, routing
+                    result.step("第 3 步范围确认：指定团队=维护系统部，可见/审核范围提示正确")
+                    result.shot(page, "16-publish-confirm")
+
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.toast')?.textContent.includes('已提交审核')",
+                        timeout=15000,
+                    )
+                    page.wait_for_function(
+                        "() => document.querySelector('.workspace')?.innerText.includes('巡检报告生成助手')",
+                        timeout=15000,
+                    )
+                    page.wait_for_selector("dialog[open]", state="detached", timeout=10000)
+                    workspace_text = page.locator(".workspace").inner_text()
+                    assert "待审核" in workspace_text, workspace_text[:400]
+                    result.step("提交预览+提交审核成功，进入我的发布且状态为『待审核』")
+                    result.shot(page, "17-publish-submitted")
+                    logout(page)
+
+                    login(page, "xuxinran")
+                    page.locator("header nav button", has_text="审核中心").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.approvals')?.innerText.includes('巡检报告生成助手')"
+                    )
+                    page.locator(".approvals .record", has_text="巡检报告生成助手").first.click()
+                    page.wait_for_selector(".approval-detail .detail-head h2", timeout=15000)
+                    detail = page.locator(".approval-detail").inner_text()
+                    assert "巡检报告生成助手" in detail and "维护系统部" in detail
+                    page.locator(".approval-detail button", has_text="通过并上架").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.toast')?.textContent.includes('已通过并上架')",
+                        timeout=15000,
+                    )
+                    result.step("审核员许欣然在审核中心看到并批准新发布工具")
+                    logout(page)
+
+                    login(page, "zhouhe")
+                    page.locator("input[aria-label='搜索工具']").fill("巡检报告")
+                    page.wait_for_function(
+                        "() => [...document.querySelectorAll('.resource .card-name')].some(el => el.textContent.includes('巡检报告生成助手'))",
+                        timeout=15000,
+                    )
+                    result.step("维护系统部（指定团队）登录后可在集市搜索到已上架工具")
+                    result.shot(page, "18-published-tool-in-market")
+                finally:
+                    context.close()
+
+            def f09():
+                context, page = new_page(browser)
+                try:
+                    login(page, "linlan")
+                    page.locator("header .launch").click()
+                    page.wait_for_selector("dialog[open] .publication")
+                    page.locator(".publication input[placeholder='如：表格合并助手']").fill("临时草稿工具")
+                    page.locator(".publication textarea[placeholder='说明适合谁、能解决什么问题']").fill(
+                        "验证 API 模式保存草稿到服务器"
+                    )
+                    page.locator(".publication .draft-btn").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.toast')?.textContent.includes('草稿已保存到服务器')",
+                        timeout=15000,
+                    )
+                    result.step("新建草稿并点击『保存草稿』，服务器保存成功")
+                    page.locator("dialog[open] .icon-btn.close").click()
+                    page.locator("header nav button", has_text="我的空间").click()
+                    page.wait_for_selector(".workspace .space-tabs")
+                    page.locator(".workspace .space-tabs button", has_text="草稿箱").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.workspace')?.innerText.includes('临时草稿工具')",
+                        timeout=15000,
+                    )
+                    drafts_text = page.locator(".workspace").inner_text()
+                    assert "配置核查助手" in drafts_text and "站点数据清洗" in drafts_text
+                    result.step("草稿箱从 /me/drafts 加载：临时草稿、配置核查助手（退回）、站点数据清洗")
+                    result.shot(page, "19-workspace-drafts")
+
+                    for draft_name in ("临时草稿工具", "站点数据清洗"):
+                        row = page.locator(".workspace .record.draft", has_text=draft_name).first
+                        row.locator("button[aria-label='删除草稿']").click()
+                        row.locator("button", has_text="确认删除").click()
+                        page.wait_for_function(
+                            "() => document.querySelector('.toast')?.textContent.includes('已删除草稿')",
+                            timeout=15000,
+                        )
+                        page.wait_for_function(
+                            "(name) => !document.querySelector('.workspace')?.innerText.includes(name)",
+                            arg=draft_name,
+                            timeout=15000,
+                        )
+                    result.step("删除草稿（真实 DELETE /versions/{id} + If-Match）成功")
+
+                    row = page.locator(".workspace .record.draft", has_text="配置核查助手").first
+                    row.locator("button", has_text="继续编辑").click()
+                    page.wait_for_selector("dialog[open] .publication", timeout=15000)
+                    assert page.locator(".publication input[placeholder='如：表格合并助手']").input_value() == "配置核查助手"
+                    notice = page.locator("dialog[open] .publication").inner_text()
+                    assert "退回原因" in notice
+                    result.step("从草稿箱续写被退回的『配置核查助手』，表单预填原内容与退回原因")
+                    result.shot(page, "20-resume-returned-draft")
+
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.publication .progress li[aria-current]')?.innerText.includes('接入说明')"
+                    )
+                    access_input = page.locator(".publication label", has_text="数据访问声明").locator("input").first
+                    if not access_input.input_value().strip():
+                        access_input.fill("仅读取用户选中的配置片段")
+                    result.shot(page, "21-returned-draft-source")
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.publication .progress li[aria-current]')?.innerText.includes('范围确认')"
+                    )
+                    page.locator(".publication footer button[type='submit']").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('.toast')?.textContent.includes('已提交审核')",
+                        timeout=15000,
+                    )
+                    page.wait_for_function(
+                        "() => document.querySelector('.workspace')?.innerText.includes('配置核查助手')",
+                        timeout=15000,
+                    )
+                    page.wait_for_selector("dialog[open]", state="detached", timeout=10000)
+                    result.step("补齐必填声明后重新提交审核成功，我的发布显示待审核")
+                    result.shot(page, "22-resubmitted")
+                finally:
+                    context.close()
+
             result.run("FE-01", "登录页/错误密码/登录成功", f01)
             result.run("FE-02", "员工集市/详情/收藏/下载/评价/我的空间", f02)
             result.run("FE-03", "API 模式排行榜（工具/贡献者/部门）", f03)
@@ -510,6 +691,8 @@ def main() -> int:
             result.run("FE-05", "系统管理部门树/成员/新增子部门", f05)
             result.run("FE-06", "子部门部长部门范围隔离", f06)
             result.run("FE-07", "移动端视口与导航", f07)
+            result.run("FE-08", "API 模式发布工具全流程（草稿→上传→预览→提交→审核→上架）", f08)
+            result.run("FE-09", "草稿箱/删除草稿/退回稿编辑重提", f09)
             browser.close()
     finally:
         vite.stop()

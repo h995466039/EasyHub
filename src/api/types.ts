@@ -144,6 +144,76 @@ export type ApiDepartmentMember = {
   valid_to?: string | null
 }
 
+export type ApiDomain = {
+  id: string
+  display_name: string
+  normalized_name?: string
+  icon_key?: string
+  sort_order?: number
+  status?: string
+}
+
+export type ApiDraftItem = {
+  tool_id: string
+  version_id: string
+  name?: string | null
+  kind: string
+  step?: string | null
+  state: string
+  updated_at?: string
+  revision: number
+  etag?: string
+}
+
+export type ApiArtifact = {
+  id: string
+  filename: string
+  size_bytes: number
+  sha256: string
+  check_state: string
+  check_reason?: string | null
+}
+
+export type ApiVersionDetail = {
+  id: string
+  tool_id: string
+  state: string
+  step?: string | null
+  revision: number
+  etag: string
+  semver?: string | null
+  change_note?: string
+  source: { type?: string | null; artifact_id?: string | null; https_url?: string | null }
+  manifest?: Record<string, string>
+  audience?: { mode?: string; departments?: ApiDepartment[] }
+  artifact?: ApiArtifact | null
+  tool?: { id: string; name: string; kind: string }
+  name?: string | null
+  summary?: string | null
+  instructions?: string | null
+  domain_id?: string | null
+  tags?: string[]
+  icon_key?: string
+  returned_reason?: string | null
+  updated_at?: string
+  submitted_at?: string | null
+  published_at?: string | null
+}
+
+export type ApiSubmitPreview = {
+  preview_id: string
+  version_id: string
+  revision: number
+  expires_at: string
+  owner_department?: ApiDepartment | null
+  ownership_changed?: boolean
+  audience?: { mode?: string; departments?: ApiDepartment[] }
+  approval_scope?: { kind: string; id: string; label: string }
+  reviewer_status?: string
+  can_submit: boolean
+  blockers: { code: string; message: string; path: string }[]
+}
+
 export type ApiRankingTool = {
   id: string
   name: string

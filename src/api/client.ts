@@ -2,9 +2,12 @@ import { apiBase, devPerson } from './config'
 import type {
   ApiApproval,
   ApiApprovalDetail,
+  ApiArtifact,
   ApiDepartment,
   ApiDepartmentMember,
+  ApiDomain,
   ApiDownloadGrant,
+  ApiDraftItem,
   ApiFavoriteResult,
   ApiMe,
   ApiMyReview,
@@ -12,8 +15,10 @@ import type {
   ApiPage,
   ApiRankingResponse,
   ApiReview,
+  ApiSubmitPreview,
   ApiToolCard,
   ApiToolDetail,
+  ApiVersionDetail,
   ApiView,
 } from './types'
 
@@ -223,6 +228,85 @@ export const removeReview = (toolId: string, etag: string) =>
     method: 'DELETE',
     headers: { 'If-Match': etag },
   })
+
+export const listDomains = () => request<ApiPage<ApiDomain>>('/domains')
+export const getDrafts = () => request<ApiPage<ApiDraftItem>>('/me/drafts?limit=100')
+export const getVersion = (versionId: string) =>
+  request<ApiVersionDetail>(`/versions/${encodeURIComponent(versionId)}`)
+
+export const createTool = (body: Record<string, unknown>) =>
+  request<{ tool_id: string; version_id: string; state: string; revision: number }>('/tools', {
+    method: 'POST',
+    body,
+  })
+
+export const createVersion = (toolId: string, body: Record<string, unknown>) =>
+  request<{ tool_id: string; version_id: string; state: string; revision: number }>(
+    `/tools/${encodeURIComponent(toolId)}/versions`,
+    { method: 'POST', body },
+  )
+
+export const patchVersion = (
+  versionId: string,
+  etag: string,
+  body: Record<string, unknown>,
+) =>
+  request<ApiVersionDetail>(`/versions/${encodeURIComponent(versionId)}`, {
+    method: 'PATCH',
+    body,
+    headers: { 'If-Match': etag },
+  })
+
+export const deleteVersion = (versionId: string, etag: string) =>
+  request<void>(`/versions/${encodeURIComponent(versionId)}`, {
+    method: 'DELETE',
+    headers: { 'If-Match': etag },
+  })
+
+export async function uploadArtifact(file: File): Promise<ApiArtifact> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  return request<ApiArtifact>('/artifacts', { method: 'POST', body: form })
+}
+
+export const submitPreview = (versionId: string) =>
+  request<ApiSubmitPreview>(`/versions/${encodeURIComponent(versionId)}/submit-preview`, {
+    method: 'POST',
+    body: {},
+  })
+
+export const submitVersion = (
+  versionId: string,
+  etag: string,
+  previewId: string,
+  confirmOwnership = false,
+) =>
+  request<{
+    tool_id: string
+    version_id: string
+    state: string
+    revision: number
+    approval?: { id: string; state: string }
+  }>(`/versions/${encodeURIComponent(versionId)}/submit`, {
+    method: 'POST',
+    body: { preview_id: previewId, confirm_ownership: confirmOwnership },
+    headers: { 'If-Match': etag },
+  })
+
+export const archiveTool = (
+  toolId: string,
+  assignmentId: string,
+  etag: string,
+  reason: string,
+) =>
+  request<{ id: string; status: string; revision?: number }>(
+    `/tools/${encodeURIComponent(toolId)}/archive`,
+    {
+      method: 'POST',
+      body: { reason },
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
 
 export type RankingQuery = {
   entity?: 'tool' | 'person' | 'department'

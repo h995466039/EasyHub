@@ -29,6 +29,15 @@ export type ApiEntryMeta = {
   actions?: string[]
   reviewCount?: number
   myReviewEtag?: string
+  returnedReason?: string
+}
+export type DraftApiMeta = {
+  toolId: string
+  versionId: string
+  revision: number
+  etag: string
+  artifactId?: string
+  artifactName?: string
 }
 export type Entry = {
   id: string; name: string; kind: Kind; desc: string; icon: string; tags: string[]; author: number;
@@ -44,7 +53,8 @@ export type Notice = { id?: string; uid: number; text: string; read: boolean; en
 export type Draft = {
   id:string; uid:number; targetId?:string; time:number; step:number; kind:Kind; name:string; version:string;
   desc:string; instructions:string; tags:string; area:Area; manifest:Manifest;
-  mode:'url'|'file'; url:string; file?:Extract<FileSource,{kind:'file'}>; audience:Audience; targets:Domain[]
+  mode:'url'|'file'; url:string; file?:Extract<FileSource,{kind:'file'}>; audience:Audience; targets:Domain[];
+  api?: DraftApiMeta
 }
 export type Hub = { uid: number; entries: Entry[]; notices: Notice[]; drafts?:Draft[]; org?:Organization; catalog?:AreaItem[]; redirects?:Record<string,string> }
 export const sorts = ['综合排序', '最多下载', '评分最高', '最多收藏', '最近更新'] as const

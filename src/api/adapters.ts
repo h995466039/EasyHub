@@ -105,6 +105,11 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
   const domain = domainFromApi(card.owner_department?.name || card.domain?.display_name)
   const audience = audienceFromApi(card.audience_mode)
   const sourceType = card.current_version?.source_type
+  const status = card.returned_reason
+    ? '已退回'
+    : card.pending_version
+      ? '待审核'
+      : statusFromApi(card.status || 'LISTED')
   return {
     id: card.id,
     name: card.name,
@@ -116,8 +121,9 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
     domain,
     limited: audience !== 'ORG',
     time: Date.parse(card.updated_at || '') || Date.now(),
-    status: statusFromApi(card.status || 'LISTED'),
+    status,
     version: card.current_version?.semver || '1.0.0',
+    reason: card.returned_reason || undefined,
     instructions: '',
     source: sourceType === 'URL' ? { kind: 'url', url: '' } : { kind: 'file', name: '', data: '' },
     audience,
@@ -139,6 +145,7 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
       actions: card.actions || [],
       reviewCount: card.stats?.review_count || 0,
       sourceUrl: undefined,
+      returnedReason: card.returned_reason || undefined,
     },
   }
 }
