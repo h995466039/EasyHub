@@ -293,9 +293,9 @@ def main() -> int:
                 try:
                     login(page, "linlan")
                     nav = page.locator("header nav").inner_text()
-                    assert "工具集市" in nav and "排行榜" in nav and "我的空间" in nav
-                    assert "审核中心" not in nav and "系统管理" not in nav
-                    result.step("林岚（员工+创作者）登录：可见导航为集市/排行榜/我的空间，无审核中心/系统管理")
+                    assert "工具集市" in nav and "我的空间" in nav
+                    assert "排行榜" not in nav and "审核中心" not in nav and "系统管理" not in nav
+                    result.step("林岚（员工+创作者）登录：可见导航为集市/我的空间，无排行榜、审核中心/系统管理")
                     result.shot(page, "03-employee-market")
 
                     search = page.locator("input[aria-label='搜索工具']")
@@ -308,7 +308,7 @@ def main() -> int:
                     page.locator(".resource", has_text="表格合并助手").first.click()
                     page.wait_for_selector("dialog[open] .detail")
                     assert_text(page, "dialog[open] .detail h2", "表格合并助手")
-                    assert "选择文件" in page.locator("dialog[open] .detail").inner_text()
+                    assert "已上传附件" in page.locator("dialog[open] .detail").inner_text()
                     result.step("打开详情，展示说明与接入信息")
 
                     download_btn = page.locator("dialog[open] .detail .tools button", has_text="下载工具")
@@ -350,7 +350,14 @@ def main() -> int:
                         "() => document.querySelector('.toast')?.textContent.includes('评价已保存')",
                         timeout=10000,
                     )
-                    result.step("提交 5 星评价并保存成功")
+                    page.wait_for_function(
+                        "() => document.querySelector('dialog[open] .detail .metrics')?.innerText.includes('4.8 (5 人评分)')",
+                        timeout=10000,
+                    )
+                    detail_after_review = page.locator("dialog[open] .detail").inner_text()
+                    assert "E2E 验证评价：拓扑查询准确" in detail_after_review
+                    assert "更新评价" in detail_after_review and "撤销评价" in detail_after_review
+                    result.step("提交 5 星评价后即时显示 4.8 分、5 人评分、新评语和更新/撤销入口")
                     page.click("dialog[open] .close")
 
                     # Reload keeps session and favorite state from the backend.
@@ -374,7 +381,7 @@ def main() -> int:
             def f03():
                 context, page = new_page(browser)
                 try:
-                    login(page, "linlan")
+                    login(page, "zhouhe")
                     page.locator("header nav button", has_text="排行榜").click()
                     page.wait_for_selector(".rankings")
                     page.wait_for_selector(".rankings .record", timeout=15000)
@@ -406,8 +413,15 @@ def main() -> int:
                 try:
                     login(page, "xuxinran")
                     nav = page.locator("header nav").inner_text()
-                    assert "审核中心" in nav and "系统管理" in nav
-                    result.step("许欣然（数据通信维护部审核员，ROOT 范围）登录：导航出现审核中心与系统管理")
+                    assert "审核中心" in nav and "组织目录" in nav and "系统管理" not in nav
+                    result.step("许欣然（数据通信维护部审核员，ROOT 范围）登录：导航出现审核中心与组织目录")
+
+                    page.locator("header nav button", has_text="组织目录").click()
+                    page.wait_for_selector(".org-admin .dept-node")
+                    tree_text = page.locator(".org-admin .dept-panel").inner_text()
+                    assert "数据通信维护部" in tree_text and "路由器维护部" in tree_text
+                    assert page.locator(".org-admin button", has_text="新增部门").count() == 0
+                    result.step("审核员以组织目录只读查看范围内部部门，无新增部门入口")
 
                     page.locator("header nav button", has_text="审核中心").click()
                     page.wait_for_selector(".approvals")
@@ -831,6 +845,25 @@ def main() -> int:
                 finally:
                     context.close()
 
+            def f13():
+                context, page = new_page(browser)
+                try:
+                    page.goto(FRONTEND_URL + "/#tool/t_figma", wait_until="domcontentloaded")
+                    page.wait_for_selector("#login-username")
+                    assert "#tool/t_figma" in page.url
+                    page.fill("#login-username", "linlan")
+                    page.fill("#login-password", PASSWORD)
+                    page.click(".login-btn")
+                    wait_frontend_ready(page)
+                    page.wait_for_selector("dialog[open] .detail", timeout=15000)
+                    assert_text(page, "dialog[open] .detail h2", "网管拓扑 MCP")
+                    result.step("未登录访问工具深链，完成登录后自动打开对应工具详情")
+                    page.click("dialog[open] .close")
+                    page.wait_for_function("() => !location.hash")
+                    result.step("关闭详情后清理深链哈希，回到工具集市")
+                finally:
+                    context.close()
+
             result.run("FE-01", "登录页/错误密码/登录成功", f01)
             result.run("FE-02", "员工集市/详情/收藏/下载/评价/我的空间", f02)
             result.run("FE-03", "API 模式排行榜（工具/贡献者/部门）", f03)
@@ -843,6 +876,7 @@ def main() -> int:
             result.run("FE-10", "API 模式驾驶舱（个人运营/个人/部门/运营/组织）", f10)
             result.run("FE-11", "平台/应用/审核员角色驾驶舱入口", f11)
             result.run("FE-12", "部门树可见性/个人运营视角/成员角色显示", f12)
+            result.run("FE-13", "未登录深链登录后回跳工具详情", f13)
             browser.close()
     finally:
         vite.stop()

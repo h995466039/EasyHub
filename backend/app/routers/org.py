@@ -231,11 +231,26 @@ def _may_manage(
     )
 
 
+def _readable_departments(
+    db: OrmSession, person: Person, request: Request
+) -> tuple[Assignment, list[Department]]:
+    assignment = access.require_any_permission(
+        db,
+        person,
+        ("departments.read", "directory.read"),
+        assignment_id=request.headers.get("X-Assignment-Id"),
+    )
+    rows = _departments(db, person.org_id)
+    allowed = access.assignment_scope_departments(db, assignment, rows)
+    return assignment, [row for row in rows if row.id in allowed]
+
+
 # --- departments ---------------------------------------------------------
 
 
 @router.get("/departments")
 def list_departments(
+    request: Request,
     response: Response,
     parent_id: str | None = None,
     q: str | None = None,
@@ -243,7 +258,8 @@ def list_departments(
     person: Person = Depends(get_current_person),
     settings: Settings = Depends(get_settings),
 ):
-    rows = _departments(db, person.org_id)
+    _assignment, accessible = _readable_departments(db, person, request)
+    rows = accessible
     if parent_id is not None:
         rows = [row for row in rows if row.parent_id == parent_id]
     if q:
@@ -256,7 +272,35 @@ def list_departments(
     revision = _department_catalog_revision(db, person.org_id)
     response.headers["ETag"] = etag(revision)
     return {
-        "items": [_dept_payload(db, row, settings.time_zone, rows) for row in rows],
+        "items": [_dept_payload(db, row, settings.time_zone, accessible) for row in rows],
+        "next_cursor": None,
+        "total": len(rows),
+    }
+
+
+@router.get("/departments/options")
+def list_department_options(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+    person: Person = Depends(get_current_person),
+):
+    access.require_permission(
+        db,
+        person,
+        "tools.create",
+        assignment_id=request.headers.get("X-Assignment-Id"),
+    )
+    rows = _departments(db, person.org_id)
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "name": row.name,
+                "parent_id": row.parent_id,
+                "path_ids": list(row.path_ids or []),
+            }
+            for row in rows
+        ],
         "next_cursor": None,
         "total": len(rows),
     }

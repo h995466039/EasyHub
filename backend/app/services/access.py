@@ -280,6 +280,41 @@ def require_permission(
     return candidates[0]
 
 
+def require_any_permission(
+    db: OrmSession,
+    person: Person,
+    permissions: tuple[str, ...] | list[str] | set[str],
+    *,
+    assignment_id: str | None = None,
+) -> Assignment:
+    """Require one of several non-global permissions on a single assignment."""
+    wanted = set(permissions)
+    if assignment_id:
+        assignment = db.get(Assignment, assignment_id)
+        if (
+            assignment is None
+            or assignment.person_id != person.id
+            or assignment.org_id != person.org_id
+            or not assignment_effective(assignment)
+        ):
+            raise forbidden("当前任职已失效或不属于你。", "ASSIGNMENT_INVALID")
+        role = db.get(Role, assignment.role_id)
+        if not active_role(role) or not (wanted & set((role.permission_keys if role else []) or [])):
+            raise forbidden("当前任职无权执行该操作。")
+        return assignment
+
+    candidates: dict[str, Assignment] = {}
+    for permission in wanted:
+        for row in permission_assignments(db, person, permission):
+            candidates[row.id] = row
+    if not candidates:
+        raise forbidden()
+    return sorted(
+        candidates.values(),
+        key=lambda row: (0 if row.scope_kind == "DEPARTMENT" else 1, row.scope_kind, row.id),
+    )[0]
+
+
 def has_permission_for_department(
     db: OrmSession, person: Person, permission: str, department_id: str
 ) -> Assignment | None:

@@ -4,6 +4,8 @@ import { Check, Inbox, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-vu
 import { apiReviewerView, loadApi, toast } from './store'
 import { decideApproval, getApproval, listApprovals } from './api/client'
 import type { ApiApproval, ApiApprovalDetail } from './api/types'
+import { extraFields } from './model'
+import { kindFromApi, MANIFEST_KEYS, manifestFromApi } from './publishApi'
 
 const items = ref<ApiApproval[]>([])
 const loading = ref(false)
@@ -13,40 +15,68 @@ const detailLoading = ref(false)
 const reason = ref('')
 const busy = ref(false)
 const rejecting = ref(false)
+let listSequence = 0
+let detailSequence = 0
 
 const assignmentId = () => apiReviewerView.value?.assignment_id || ''
 
 async function refresh() {
+  const sequence = ++listSequence
   const assignment = assignmentId()
-  if (!assignment) return
+  if (!assignment) {
+    items.value = []
+    error.value = ''
+    loading.value = false
+    closeDetail()
+    return
+  }
   loading.value = true
   error.value = ''
   try {
     const page = await listApprovals(assignment, 'OPEN')
+    if (sequence !== listSequence) return
     items.value = page.items || []
     if (selected.value && !items.value.some(item => item.id === selected.value?.id)) {
-      selected.value = null
+      closeDetail()
     }
   } catch (err) {
+    if (sequence !== listSequence) return
     error.value = err instanceof Error ? err.message : '待审核列表加载失败'
   } finally {
-    loading.value = false
+    if (sequence === listSequence) loading.value = false
   }
 }
 
 async function open(approval: ApiApproval) {
+  const sequence = ++detailSequence
   const assignment = assignmentId()
-  if (!assignment) return
+  if (!assignment) {
+    selected.value = null
+    detailLoading.value = false
+    return
+  }
   detailLoading.value = true
+  selected.value = null
   rejecting.value = false
   reason.value = ''
   try {
-    selected.value = await getApproval(approval.id, assignment)
+    const detail = await getApproval(approval.id, assignment)
+    if (sequence !== detailSequence) return
+    selected.value = detail
   } catch (err) {
+    if (sequence !== detailSequence) return
     toast(err instanceof Error ? err.message : '审批详情加载失败')
   } finally {
-    detailLoading.value = false
+    if (sequence === detailSequence) detailLoading.value = false
   }
+}
+
+function closeDetail() {
+  detailSequence++
+  detailLoading.value = false
+  selected.value = null
+  reason.value = ''
+  rejecting.value = false
 }
 
 async function decide(decision: 'approve' | 'return') {
@@ -64,8 +94,7 @@ async function decide(decision: 'approve' | 'return') {
   try {
     const result = await decideApproval(detail.id, assignment, etag, decision, reason.value)
     toast(decision === 'approve' ? '已通过并上架' : '已退回修改')
-    selected.value = null
-    reason.value = ''
+    closeDetail()
     await refresh()
     await loadApi()
     return result
@@ -77,13 +106,54 @@ async function decide(decision: 'approve' | 'return') {
 }
 
 function audienceText(detail: ApiApprovalDetail) {
-  const audience = detail.declaration?.audience
+  const audience = detail.declaration?.audience || detail.transfer?.audience
   if (!audience) return '—'
   const names = (audience.departments || []).map(item => item.name)
   const labels: Record<string, string> = {
-    OWNER_ONLY: '仅本团队', OWNER_TREE: '本团队及下级', SELECTED: '指定团队', ORG: '全部门',
+    OWNER_ONLY: '仅本团队', OWNER_TREE: '本团队及下级', SELECTED: '指定团队', ORG: '全组织',
   }
   return `${labels[audience.mode || ''] || audience.mode || '—'}${names.length && audience.mode !== 'ORG' ? `（${names.join('、')}）` : ''}`
+}
+
+const manifestLabels: Record<string, string> = {
+  environment: '适用环境',
+  data_access: '数据访问声明',
+  access: '数据访问声明',
+  platform: '支持平台',
+  entrypoint: '使用入口',
+  runtime: '运行环境',
+  dependencies: '依赖项',
+  change_scope: '变更范围',
+  transport: '连接方式',
+  authorization: '所需授权',
+  data_scope: '数据范围',
+  client: '适配客户端',
+  input_example: '输入示例',
+  output_example: '输出示例',
+}
+
+function manifestRows(detail: ApiApprovalDetail) {
+  const kind = kindFromApi(detail.tool?.kind)
+  const source = detail.declaration?.manifest || {}
+  const manifest = manifestFromApi(kind, source)
+  const rows = [
+    { label: '适用环境', value: manifest.environment },
+    { label: '数据访问声明', value: manifest.access },
+    ...extraFields[kind].map((label, index) => ({ label, value: manifest.fields[index] })),
+  ]
+  const covered = new Set(['environment', 'data_access', 'access', ...MANIFEST_KEYS[kind]])
+  for (const [key, value] of Object.entries(source)) {
+    if (covered.has(key) || !value || value === '—') continue
+    rows.push({ label: manifestLabels[key] || key, value: String(value) })
+  }
+  return rows.filter(row => row.value && row.value !== '—')
+}
+
+function checkStateText(state?: string) {
+  if (state === 'PASSED') return '安全检查通过'
+  if (state === 'PENDING') return '安全检查中'
+  if (state === 'FAILED') return '安全检查未通过'
+  return state || '待检查'
 }
 
 function formatDate(value?: string) {
@@ -93,7 +163,7 @@ function formatDate(value?: string) {
 }
 
 onMounted(refresh)
-watch(() => apiReviewerView.value?.assignment_id, () => { selected.value = null; void refresh() })
+watch(() => apiReviewerView.value?.assignment_id, () => { closeDetail(); void refresh() })
 </script>
 
 <template>
@@ -124,7 +194,11 @@ watch(() => apiReviewerView.value?.assignment_id, () => { selected.value = null;
       >
         <ShieldCheck :size="20"/>
         <span class="grow">
-          <strong>{{ item.tool?.name || '未命名工具' }} <small>v{{ item.version?.semver || '—' }}</small></strong>
+          <strong>
+            {{ item.tool?.name || '未命名工具' }}
+            <small v-if="item.version?.semver">v{{ item.version.semver }}</small>
+            <small v-else-if="item.subject_type === 'TRANSFER'">归属移交</small>
+          </strong>
           <small>{{ item.submitted_by?.display_name || '员工' }} 提交 · {{ item.scope?.label || '—' }} · {{ formatDate(item.submitted_at) }}</small>
         </span>
         <span class="accent">去审核</span>
@@ -142,32 +216,42 @@ watch(() => apiReviewerView.value?.assignment_id, () => { selected.value = null;
       <template v-else-if="selected">
         <div class="row detail-head">
           <h2>{{ selected.declaration?.name || selected.tool?.name }}</h2>
-          <button type="button" class="icon-btn" aria-label="关闭审批详情" @click="selected = null"><X :size="18"/></button>
+          <button type="button" class="icon-btn" aria-label="关闭审批详情" @click="closeDetail"><X :size="18"/></button>
         </div>
         <div class="meta">
           <span>提交人：{{ selected.submitted_by?.display_name || '—' }}</span>
-          <span>版本：v{{ selected.declaration?.semver || selected.version?.semver || '—' }}</span>
+          <span v-if="selected.subject_type !== 'TRANSFER'">版本：v{{ selected.declaration?.semver || selected.version?.semver || '—' }}</span>
           <span>审核范围：{{ selected.scope?.label || '—' }}</span>
           <span>可见范围：{{ audienceText(selected) }}</span>
         </div>
         <p v-if="selected.declaration?.summary" class="summary">{{ selected.declaration.summary }}</p>
         <dl class="properties">
-          <dt>接入说明</dt>
-          <dd>{{ selected.declaration?.instructions || '—' }}</dd>
-          <template v-if="selected.declaration?.change_note">
-            <dt>变更说明</dt><dd>{{ selected.declaration.change_note }}</dd>
+          <template v-if="selected.declaration">
+            <dt>接入说明</dt>
+            <dd>{{ selected.declaration.instructions || '—' }}</dd>
+            <template v-if="selected.declaration.change_note">
+              <dt>变更说明</dt><dd>{{ selected.declaration.change_note }}</dd>
+            </template>
+            <dt>来源</dt>
+            <dd v-if="selected.declaration.source?.type === 'URL'">
+              {{ selected.declaration.source.https_url || '—' }}
+            </dd>
+            <dd v-else-if="selected.declaration.source?.artifact">
+              {{ selected.declaration.source.artifact.filename }}
+              （{{ selected.declaration.source.artifact.size_bytes }} 字节 · {{ checkStateText(selected.declaration.source.artifact.check_state) }}）
+            </dd>
+            <dd v-else>—</dd>
+            <template v-for="row in manifestRows(selected)" :key="row.label">
+              <dt>{{ row.label }}</dt><dd>{{ row.value }}</dd>
+            </template>
           </template>
-          <dt>来源</dt>
-          <dd v-if="selected.declaration?.source?.type === 'URL'">
-            {{ selected.declaration.source.https_url || '—' }}
-          </dd>
-          <dd v-else-if="selected.declaration?.source?.artifact">
-            {{ selected.declaration.source.artifact.filename }}
-            （{{ selected.declaration.source.artifact.size_bytes }} 字节 · {{ selected.declaration.source.artifact.check_state }}）
-          </dd>
-          <dd v-else>—</dd>
-          <template v-for="(value, key) in (selected.declaration?.manifest || {})" :key="key">
-            <template v-if="value"><dt>{{ key }}</dt><dd>{{ value }}</dd></template>
+          <template v-else-if="selected.transfer">
+            <dt>任务类型</dt><dd>工具归属移交</dd>
+            <template v-if="selected.transfer.to_maintainer">
+              <dt>接收维护人</dt>
+              <dd>{{ selected.transfer.to_maintainer.display_name || selected.transfer.to_maintainer.name || '—' }}</dd>
+            </template>
+            <dt>移交说明</dt><dd>{{ selected.transfer.reason || '—' }}</dd>
           </template>
         </dl>
         <form @submit.prevent="decide('approve')">

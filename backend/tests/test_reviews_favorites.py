@@ -28,6 +28,7 @@ def test_review_transitions_and_retraction(api, app):
     assert listing["total"] == 1
     assert listing["rating_avg"] == 5.0
     assert listing["my_review"]["etag"] == etag(1)
+    assert listing["my_review"]["author"]["id"] == "p_zhou"
 
     updated = api.put(
         "/tools/t_sheet/reviews/me",
@@ -35,9 +36,17 @@ def test_review_transitions_and_retraction(api, app):
         json={"version_id": "v_12", "score": 4, "text": "改四星"},
     )
     assert updated.status_code == 200
-    assert updated.json()["review_count"] == 1
-    assert updated.json()["rating_avg"] == 4.0
+    updated_body = updated.json()
+    assert updated_body["review_count"] == 1
+    assert updated_body["rating_avg"] == 4.0
+    assert updated_body["my_review"]["author"]["id"] == "p_zhou"
+    assert updated_body["my_review"]["score"] == 4
+    assert updated_body["my_review"]["text"] == "改四星"
+    assert updated_body["my_review"]["etag"] == etag(2)
     assert updated.headers["etag"] == etag(2)
+    detail = api.get("/tools/t_sheet").json()
+    assert detail["my_review"]["author"]["id"] == "p_zhou"
+    assert detail["my_review"]["score"] == 4
 
     downgraded = api.put(
         "/tools/t_sheet/reviews/me",
@@ -57,7 +66,28 @@ def test_review_transitions_and_retraction(api, app):
     assert removed.status_code == 200
     assert removed.json()["my_review"] is None
     assert removed.json()["review_count"] == 0
+    assert removed.json()["rating_avg"] is None
     assert api.get("/tools/t_sheet/reviews").json()["rating_avg"] is None
+    assert api.get("/tools/t_sheet").json()["my_review"] is None
+
+
+def test_new_review_returns_mutation_payload_and_author(api):
+    api.login("p_sun")
+    created = api.put(
+        "/tools/t_sheet/reviews/me",
+        json={"version_id": "v_12", "score": 5, "text": "新建评价"},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["review_count"] == 2
+    assert body["rating_avg"] == 5.0
+    assert body["my_review"]["author"]["id"] == "p_sun"
+    assert body["my_review"]["score"] == 5
+    assert body["my_review"]["text"] == "新建评价"
+    assert body["my_review"]["etag"] == etag(1)
+    assert created.headers["etag"] == etag(1)
+    assert api.get("/tools/t_sheet/reviews").json()["my_review"]["author"]["id"] == "p_sun"
+    assert api.get("/tools/t_sheet").json()["my_review"]["author"]["id"] == "p_sun"
 
 
 def test_review_requires_precondition(api):

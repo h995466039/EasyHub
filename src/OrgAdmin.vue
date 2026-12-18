@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { Building2, LoaderCircle, Plus, RefreshCw, Users } from 'lucide-vue-next'
-import { apiOrgView, toast } from './store'
+import { apiOrgLabel, apiOrgView, toast } from './store'
 import {
   createDepartment,
   listDepartmentMembers,
@@ -21,6 +21,8 @@ const newName = ref('')
 const newCode = ref('')
 const newParentId = ref('')
 const saving = ref(false)
+let treeSequence = 0
+let memberSequence = 0
 
 const view = apiOrgView
 const canManage = computed(() => Boolean(view.value?.actions?.includes('departments.manage')))
@@ -51,43 +53,65 @@ const tree = computed(() => {
 const selected = computed(() => allowedDepartments.value.find(dept => dept.id === selectedId.value) || null)
 
 async function loadTree(selectAfter?: string) {
+  const sequence = ++treeSequence
+  const current = view.value
+  if (!current) {
+    departments.value = []
+    selectedId.value = ''
+    members.value = []
+    treeLoading.value = false
+    return
+  }
   treeLoading.value = true
   treeError.value = ''
   try {
-    const page = await listDepartments()
+    const page = await listDepartments(current.assignment_id)
+    if (sequence !== treeSequence) return
     departments.value = page.items || []
     const allowed = allowedDepartments.value
     const preferred = selectAfter && allowed.some(dept => dept.id === selectAfter)
       ? selectAfter
       : (allowed.find(dept => dept.parent_id == null)?.id || allowed[0]?.id || '')
-    if (preferred !== selectedId.value || !members.value.length) {
-      selectedId.value = preferred
+    selectedId.value = preferred
+    if (preferred) {
       await loadMembers()
     } else {
-      selectedId.value = preferred
+      memberSequence++
+      members.value = []
+      membersLoading.value = false
     }
+    if (sequence !== treeSequence) return
     if (!newParentId.value) newParentId.value = preferred
   } catch (err) {
+    if (sequence !== treeSequence) return
     treeError.value = err instanceof Error ? err.message : '部门树加载失败'
   } finally {
-    treeLoading.value = false
+    if (sequence === treeSequence) treeLoading.value = false
   }
 }
 
 async function loadMembers() {
+  const sequence = ++memberSequence
   const current = view.value
   const deptId = selectedId.value
-  if (!current || !deptId) { members.value = []; return }
+  if (!current || !deptId) {
+    members.value = []
+    membersError.value = ''
+    membersLoading.value = false
+    return
+  }
   membersLoading.value = true
   membersError.value = ''
   try {
     const page = await listDepartmentMembers(deptId, current.assignment_id, false)
+    if (sequence !== memberSequence) return
     members.value = page.items || []
   } catch (err) {
+    if (sequence !== memberSequence) return
     membersError.value = err instanceof Error ? err.message : '部门成员加载失败'
     members.value = []
   } finally {
-    membersLoading.value = false
+    if (sequence === memberSequence) membersLoading.value = false
   }
 }
 
@@ -152,7 +176,7 @@ watch(() => view.value?.assignment_id, () => { selectedId.value = ''; newParentI
 <template>
   <main class="frame org-admin">
     <div class="row page-title">
-      <h1>系统管理</h1>
+      <h1>{{ apiOrgLabel }}</h1>
       <span v-if="view">{{ view.display_name }} · {{ view.scope_label }}</span>
       <button class="row refresh" type="button" :disabled="treeLoading" @click="loadTree()">
         <RefreshCw :size="16" :class="{ spin: treeLoading }"/>刷新

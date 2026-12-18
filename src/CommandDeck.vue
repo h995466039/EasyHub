@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowUpRight, Bookmark, ChartNoAxesCombined, CodeXml, CornerDownLeft, FileText, Moon, Plus, Search, Store, Sun, UserRound, X } from 'lucide-vue-next'
-import { library, menu, navigate, openDetail, publish, selectView, toSpace, views } from './store'
+import { ArrowUpRight, Bookmark, ChartNoAxesCombined, CodeXml, CornerDownLeft, FileText, Moon, Plus, Search, Settings2, ShieldCheck, Store, Sun, UserRound, X } from 'lucide-vue-next'
+import { apiCanCreate, apiMode, apiOrgLabel, apiOrgView, apiReviewerView, apiViewLabel, apiViews, library, menu, navigate, openDetail, publish, selectView, setApiView, toSpace, views } from './store'
 import AppIcon from './AppIcon.vue'
 
 const dark=defineModel<boolean>({required:true})
@@ -11,9 +11,13 @@ const term=ref('')
 const cursor=ref(0)
 const options=computed(()=>{
   const actions=[
-    {name:'发布工具',icon:Plus,run:()=>publish()},
+    ...(apiMode && !apiCanCreate.value ? [] : [{name:'发布工具',icon:Plus,run:()=>publish()}]),
     {name:'工具集市',icon:Store,run:()=>navigate('工具集市')},
-    ...views.value.map(v=>({name:`${v.label} · ${v.scope}`,icon:v.template==='department'?ChartNoAxesCombined:v.template==='creator'?CodeXml:UserRound,run:()=>selectView(v.id)})),
+    ...(apiMode
+      ? apiViews.value.map(v=>({name:`${apiViewLabel(v)} · ${v.scope_label}`,icon:['department','organization','operations','platform','application'].includes(v.template_key)?ChartNoAxesCombined:v.template_key==='creator'?CodeXml:UserRound,run:()=>{setApiView(v);navigate('驾驶舱')}}))
+      : views.value.map(v=>({name:`${v.label} · ${v.scope}`,icon:v.template==='department'?ChartNoAxesCombined:v.template==='creator'?CodeXml:UserRound,run:()=>selectView(v.id)}))),
+    ...(apiMode && apiReviewerView.value ? [{name:`审核中心 · ${apiReviewerView.value.scope_label}`,icon:ShieldCheck,run:()=>navigate('审核中心')}] : []),
+    ...(apiMode && apiOrgView.value ? [{name:`${apiOrgLabel.value} · ${apiOrgView.value.scope_label}`,icon:Settings2,run:()=>navigate('系统管理')}] : []),
     {name:'我的收藏',icon:Bookmark,run:()=>toSpace('我的收藏')},
     {name:'草稿箱',icon:FileText,run:()=>toSpace('草稿箱')},
     {name:dark.value?'切换浅色主题':'切换夜航主题',icon:dark.value?Sun:Moon,run:()=>dark.value=!dark.value},

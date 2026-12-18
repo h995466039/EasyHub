@@ -123,6 +123,28 @@ def test_rankings_rating_ties_and_suppression(api):
     )
 
 
+def test_rankings_require_permission(api):
+    api.login("p_lin")
+    denied = api.get("/rankings?entity=tool&metric=contribution")
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "FORBIDDEN"
+
+
+def test_rankings_department_filter_respects_assignment_scope(api):
+    api.login("p_zhou")
+    allowed = api.get(
+        "/rankings?entity=department&metric=contribution&department_id=dep_ops",
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    denied = api.get(
+        "/rankings?entity=department&metric=contribution&department_id=dep_dev",
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+    )
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "OUT_OF_SCOPE"
+
+
 def test_statistics_components_and_scope(api):
     api.login("p_shen")
     response = api.get(

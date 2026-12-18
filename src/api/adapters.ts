@@ -56,7 +56,8 @@ const domainAliases: Record<string, Domain> = {
 }
 
 export function domainFromApi(name?: string | null): Domain {
-  return (name && domainAliases[name]) || '路由器维护部'
+  const value = name?.trim()
+  return (value && (domainAliases[value] || value)) || '路由器维护部'
 }
 
 export function areaForDomain(domain: Domain): Area {
@@ -75,8 +76,8 @@ function statusFromApi(status?: string): Entry['status'] {
   if (status === 'LISTED') return '已上架'
   if (status === 'RETURNED') return '已退回'
   if (status === 'ARCHIVED') return '已归档'
+  if (status === 'SUSPENDED') return '已暂停'
   if (status === 'DRAFT' || status === 'PENDING' || status === 'SUBMITTED' || status === 'APPROVED') return '待审核'
-  if (status === 'SUSPENDED') return '已上架'
   return '待审核'
 }
 
@@ -92,9 +93,11 @@ export function syncPerson(person: ApiMe): number {
   return index
 }
 
-export function reviewFromApi(review: ApiReview): Review {
+export function reviewFromApi(review: ApiReview, fallbackUid?: number): Review {
   return {
-    uid: teamIndex(review.author?.id, review.author?.display_name),
+    uid: review.author?.id
+      ? teamIndex(review.author.id, review.author.display_name)
+      : fallbackUid ?? teamIndex(undefined, undefined),
     score: review.score,
     text: review.text,
     time: Date.parse(review.updated_at || '') || Date.now(),
@@ -102,14 +105,13 @@ export function reviewFromApi(review: ApiReview): Review {
 }
 
 export function toEntry(card: ApiToolCard, uid: number): Entry {
-  const domain = domainFromApi(card.owner_department?.name || card.domain?.display_name)
+  const ownerName = card.owner_department?.name
+  const domain = domainFromApi(ownerName || card.domain?.display_name)
+  const area: Area = card.domain?.display_name || areaForDomain(domain)
   const audience = audienceFromApi(card.audience_mode)
   const sourceType = card.current_version?.source_type
-  const status = card.returned_reason
-    ? '已退回'
-    : card.pending_version
-      ? '待审核'
-      : statusFromApi(card.status || 'LISTED')
+  const author = teamIndex(card.creator?.id, card.creator?.display_name)
+  const status = statusFromApi(card.status || 'LISTED')
   return {
     id: card.id,
     name: card.name,
@@ -117,7 +119,7 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
     desc: card.summary || '',
     icon: card.icon_key || 'modules',
     tags: card.tags || [],
-    author: teamIndex(card.creator?.id, card.creator?.display_name),
+    author,
     domain,
     limited: audience !== 'ORG',
     time: Date.parse(card.updated_at || '') || Date.now(),
@@ -128,7 +130,7 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
     source: sourceType === 'URL' ? { kind: 'url', url: '' } : { kind: 'file', name: '', data: '' },
     audience,
     targets: [],
-    area: areaForDomain(domain),
+    area,
     base: {
       rating: card.stats?.rating_avg || 0,
       votes: card.stats?.review_count || 0,
@@ -146,6 +148,7 @@ export function toEntry(card: ApiToolCard, uid: number): Entry {
       reviewCount: card.stats?.review_count || 0,
       sourceUrl: undefined,
       returnedReason: card.returned_reason || undefined,
+      pendingVersion: Boolean(card.pending_version),
     },
   }
 }
@@ -160,11 +163,26 @@ function manifestFromApi(detail: ApiToolDetail): Manifest {
   }
 }
 
-export function applyDetail(entry: Entry, detail: ApiToolDetail): Entry {
+export function applyDetail(entry: Entry, detail: ApiToolDetail, myUid?: number): Entry {
+  entry.name = detail.name || entry.name
+  entry.desc = detail.summary ?? entry.desc
+  entry.icon = detail.icon_key || entry.icon
+  entry.tags = detail.tags?.length ? detail.tags : entry.tags
+  if (detail.status) entry.status = statusFromApi(detail.status)
+  if (detail.creator?.id) entry.author = teamIndex(detail.creator.id, detail.creator.display_name)
+  const ownerName = detail.owner_department?.name
+  const domainName = ownerName || detail.domain?.display_name
+  if (domainName) {
+    entry.domain = domainFromApi(domainName)
+  }
+  entry.area = detail.domain?.display_name || areaForDomain(entry.domain)
   entry.instructions = detail.instructions || ''
   entry.manifest = manifestFromApi(detail)
   entry.version = detail.current_version?.semver || entry.version
   entry.audience = audienceFromApi(detail.audience_mode || detail.audience?.mode)
+  entry.targets = (detail.audience?.departments || [])
+    .map(department => department.name)
+    .filter((name): name is string => Boolean(name))
   entry.base = {
     ...entry.base,
     rating: detail.stats?.rating_avg || 0,
@@ -177,8 +195,11 @@ export function applyDetail(entry: Entry, detail: ApiToolDetail): Entry {
   if (sourceType === 'URL') {
     entry.source = { kind: 'url', url: detail.source_url || '' }
   } else if (sourceType === 'FILE') {
-    entry.source = { kind: 'file', name: `${entry.name}-${entry.version}`, data: '' }
+    entry.source = { kind: 'file', name: '已上传附件', data: '' }
   }
+  const hasMyReview = Object.prototype.hasOwnProperty.call(detail, 'my_review')
+  const myReview = detail.my_review ? reviewFromApi(detail.my_review, myUid) : null
+  const myReviewEtag = hasMyReview ? detail.my_review?.etag : entry.api?.myReviewEtag
   entry.api = {
     ...(entry.api || {}),
     versionId: detail.current_version?.id || entry.api?.versionId,
@@ -186,21 +207,43 @@ export function applyDetail(entry: Entry, detail: ApiToolDetail): Entry {
     etag: detail.etag,
     sourceUrl: detail.source_url || undefined,
     actions: detail.actions || entry.api?.actions || [],
-    reviewCount: detail.stats?.review_count || entry.api?.reviewCount,
-    myReviewEtag: detail.my_review?.etag || entry.api?.myReviewEtag,
+    reviewCount: detail.stats?.review_count ?? entry.api?.reviewCount,
+    myReviewEtag,
   }
-  if (detail.my_review) {
-    const myIndex = teamIndex(detail.my_review?.author?.id, detail.my_review?.author?.display_name)
+  if (myReview) {
     entry.reviews = [
-      reviewFromApi(detail.my_review),
-      ...entry.reviews.filter((review) => review.uid !== myIndex),
+      myReview,
+      ...entry.reviews.filter((review) => review.uid !== myReview.uid),
     ]
+  } else if (hasMyReview && myUid !== undefined) {
+    entry.reviews = entry.reviews.filter((review) => review.uid !== myUid)
   }
   return entry
 }
 
-export function applyReviews(entry: Entry, reviews: ApiReview[]): Entry {
-  entry.reviews = reviews.map(reviewFromApi)
+export function applyReviews(
+  entry: Entry,
+  reviews: ApiReview[],
+  summary?: { total?: number; rating_avg?: number | null; my_review?: ApiReview | null },
+  myUid?: number,
+): Entry {
+  const mapped = reviews.map((review) => reviewFromApi(review))
+  if (summary?.total !== undefined) entry.base.votes = summary.total
+  if (summary && summary.rating_avg !== undefined) entry.base.rating = summary.rating_avg ?? 0
+  if (summary && Object.prototype.hasOwnProperty.call(summary, 'my_review')) {
+    if (summary.my_review) {
+      const mine = reviewFromApi(summary.my_review, myUid)
+      const existing = mapped.findIndex((review) => review.uid === mine.uid)
+      if (existing >= 0) mapped[existing] = mine
+      else mapped.unshift(mine)
+    } else if (myUid !== undefined) {
+      for (let index = mapped.length - 1; index >= 0; index -= 1) {
+        if (mapped[index].uid === myUid) mapped.splice(index, 1)
+      }
+    }
+    entry.api = { ...(entry.api || {}), myReviewEtag: summary.my_review?.etag }
+  }
+  entry.reviews = mapped
   return entry
 }
 
@@ -228,7 +271,7 @@ export function toEntryFromBrief(
     audience: 'ORG',
     targets: [],
     area: areaForDomain(domain),
-    base: { rating: 0, votes: 0, uses: 0, saves: 0 },
+    base: { rating: review.score, votes: 1, uses: 0, saves: 0 },
     reviews: [{ uid, score: review.score, text: review.text, time: Date.parse(review.updated_at || '') || Date.now() }],
     users: [],
     savers: [],

@@ -176,3 +176,42 @@ def test_mcp_initialize_list_and_call(api):
         },
     ).json()
     assert unauthorized["result"]["isError"] is True
+
+
+def test_mcp_list_departments_enforces_permission_and_scope(api):
+    def call_departments(headers=None):
+        return api.client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "list_departments", "arguments": {}},
+            },
+        ).json()["result"]
+
+    api.login("p_lin")
+    denied = call_departments()
+    assert denied["isError"] is True
+    assert denied["structuredContent"]["code"] == "FORBIDDEN"
+
+    api.login("p_zhou")
+    lead = call_departments()
+    assert "isError" not in lead
+    assert {item["id"] for item in lead["structuredContent"]["items"]} == {"dep_ops"}
+    foreign_assignment = call_departments({"X-Assignment-Id": "a_shen_admin"})
+    assert foreign_assignment["isError"] is True
+    assert foreign_assignment["structuredContent"]["code"] == "ASSIGNMENT_INVALID"
+
+    api.login("p_chen")
+    reviewer = call_departments()
+    assert "isError" not in reviewer
+    assert {item["id"] for item in reviewer["structuredContent"]["items"]} == {"dep_dev"}
+
+    api.login("p_xu")
+    root_reviewer = call_departments()
+    assert "isError" not in root_reviewer
+    assert {"dep_root", "dep_dev", "dep_ops", "dep_fin"} <= {
+        item["id"] for item in root_reviewer["structuredContent"]["items"]
+    }

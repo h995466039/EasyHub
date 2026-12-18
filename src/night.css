@@ -56,3 +56,30 @@ html.night{color-scheme:dark;--bg:#090b10;--panel:#13161d;--inset:#0d1016;--rais
 @media(max-width:540px){.night .app .dashboard .mast:before{width:64%;height:127px;inset:0 -6% auto auto;mask-image:linear-gradient(90deg,transparent 3%,black 48%),linear-gradient(0deg,transparent 2%,black 44%);mask-composite:intersect}.night .app .mast .cockpit-tabs{background:#11151bf0}.night .app .mast h1{font-size:22px}.night .app .dashboard .cockpit-heading{gap:9px}.night .app .dashboard .kpi .value{font-size:24px}.night .app .dashboard .task-head{gap:7px}.night .app .mast .shortcuts button{font-size:12px}.night .app .mast .meta{font-size:11px}.night .app .mast .meta span:first-child{gap:5px}}
 @media(max-width:360px){.night .app .mast .shortcuts button{font-size:11px}.night .app .fast-tools button{font-size:11px}.night .app .dashboard .mast:before{height:105px}}
 @media(prefers-reduced-motion:reduce){.night .app .dashboard .mast:after{display:none}.night .app .dashboard .mast:before,.night .app .kpi:hover .kpi-icon,.night .app .resource:hover,.night .app .brand path,.night .app .resource:hover .app-icon{transform:none!important}}
+
+/* API dashboards, rankings, approvals, and organization administration. */
+.night .app :is(.api-dashboard,.rankings,.approvals,.org-admin) :is(.metric-card,.panel,.approval-detail,.dept-panel,.member-panel){background:var(--panel);border-color:var(--line);box-shadow:none}
+.night .app :is(.api-dashboard,.rankings,.approvals,.org-admin) :is(.title-actions select,.toolbar select,.view-pills button,.direction-switch button,.tabs button){background:var(--panel);border-color:var(--line);color:var(--soft)}
+.night .app :is(.api-dashboard,.rankings) :is(.view-pills button.active,.direction-switch button.active,.tabs button.current){background:#ff8c3817;border-color:#ff92476b;color:var(--orange)}
+.night .app .api-dashboard :is(.metric-title,.mix-row .row,.task-icon,.tool-kind){color:var(--soft)}
+.night .app .api-dashboard :is(.task-icon,.tool-kind,.meta-chip){background:var(--raised);border-color:var(--line)}
+.night .app .api-dashboard :is(.task-row,.tool-row){color:var(--soft);border-color:var(--line)}
+.night .app .api-dashboard :is(.task-row:hover,.tool-row:hover){background:var(--raised)}
+.night .app .api-dashboard :is(.bar-track,.mix-track){background:var(--inset)}
+.night .app .api-dashboard .status-chip{background:#173a2c;color:#77e2b4}.night .app .api-dashboard .status-chip.suppressed{background:var(--raised);color:var(--muted)}
+.night .app .api-banner{background:#142638;color:#a8d5fb;border-color:#294867}.night .app .api-banner.error{background:#3a1f1c;color:#ffad95;border-color:#69352f}
+.night .app .rankings .rank{background:var(--raised);color:var(--soft)}.night .app .rankings .rank.top{background:#ff8c3817;color:var(--orange)}
+.night .app .rankings .entity-icon{background:var(--inset);border:1px solid var(--line)}
+.night .app .approvals .record.active{background:var(--raised)}
+.night .app .approvals .approval-detail :is(.detail-head h2,.summary,.properties dd){color:var(--ink)}
+.night .app .approvals .approval-detail .meta{color:var(--muted)}
+.night .app .org-admin :is(.dept-node,.member-row){color:var(--soft);border-color:var(--line)}
+.night .app .org-admin .dept-node:hover{background:var(--raised)}
+.night .app .org-admin .dept-node.active{background:#ff8c3817;color:var(--orange)}
+.night .app .org-admin .dept-node:is(.active) strong{color:var(--orange)}
+.night .app .org-admin :is(.dept-node strong,.member-row strong){color:var(--ink)}
+.night .app .org-admin :is(.dept-node small,.member-row small,.add-form label){color:var(--muted)}
+.night .app .org-admin .add-form{background:var(--inset);border-color:var(--line)}
+.night .app .org-admin .add-form :is(select,input){background:var(--panel);border-color:var(--line);color:var(--ink)}
+.night .app .org-admin .avatar{background:#ff8c3817;color:var(--orange)}
+.night .app .org-admin .role-chip{background:#1a2c41;color:#9fc6f5}

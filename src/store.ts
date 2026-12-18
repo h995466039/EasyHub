@@ -36,6 +36,21 @@ export const apiAuthError = ref('')
 export const apiError = ref('')
 export const apiRole = ref('')
 export const apiPersonName = ref('')
+let authGeneration = 0
+let authMutation: Promise<void> = Promise.resolve()
+let logoutInFlight = false
+
+async function withAuthMutation<T>(task: () => Promise<T>): Promise<T> {
+  const previous = authMutation
+  let release!: () => void
+  authMutation = new Promise<void>(resolve => { release = resolve })
+  await previous.catch(() => {})
+  try {
+    return await task()
+  } finally {
+    release()
+  }
+}
 const apiViewStorageKey = 'easyhub:api-view'
 function savedApiViewKey() {
   try { return localStorage.getItem(apiViewStorageKey) || '' } catch { return '' }
@@ -78,37 +93,65 @@ export const apiCanCreate = computed(() =>
 export const apiReviewerView = computed(() =>
   apiViews.value.find(view => view.actions?.includes('release.review')) || null,
 )
-export const apiOrgView = computed(() =>
+export const apiRankingsView = computed(() =>
+  apiViews.value.find(view => view.actions?.includes('rankings.read')) || null,
+)
+export const apiCanRankings = computed(() => Boolean(apiRankingsView.value))
+export const apiOrgManagementView = computed(() =>
   apiViews.value.find(
-    view => view.template_key !== 'personal' && view.actions?.includes('directory.read'),
+    view => view.template_key !== 'personal' && view.actions?.includes('departments.manage'),
   ) || null,
+)
+export const apiOrgView = computed(() =>
+  apiOrgManagementView.value
+    || apiViews.value.find(
+      view => view.template_key !== 'personal' && view.actions?.includes('directory.read'),
+    )
+    || null,
+)
+export const apiOrgCanManage = computed(() =>
+  Boolean(apiOrgManagementView.value),
+)
+export const apiOrgLabel = computed(() =>
+  apiOrgCanManage.value ? '系统管理' : '组织目录',
 )
 const detailCache = new Map<string, Promise<void>>()
 
 export async function restoreApi(): Promise<void> {
   if (!apiMode) return
+  const generation = ++authGeneration
   apiReady.value = false
   try {
-    await ensureSession()
-    const ok = await loadApi()
+    const ok = await withAuthMutation(async () => {
+      if (generation !== authGeneration) return false
+      await ensureSession()
+      return loadApi(generation)
+    })
+    if (generation !== authGeneration) return
     apiAuthenticated.value = ok
     if (!ok) apiError.value = apiError.value || '数据加载失败'
   } catch (error) {
+    if (generation !== authGeneration) return
     apiAuthenticated.value = false
     apiError.value = error instanceof Error ? error.message : ''
   } finally {
-    apiReady.value = true
+    if (generation === authGeneration) apiReady.value = true
   }
 }
 
 export async function loginApi(username: string, password: string): Promise<boolean> {
   if (!apiMode) return true
+  const generation = ++authGeneration
   loginPending.value = true
   apiAuthError.value = ''
   apiError.value = ''
   try {
-    await loginUsername(username, password)
-    const ok = await loadApi()
+    const ok = await withAuthMutation(async () => {
+      if (generation !== authGeneration) return false
+      await loginUsername(username, password)
+      return loadApi(generation)
+    })
+    if (generation !== authGeneration) return false
     if (!ok) {
       apiAuthenticated.value = false
       apiAuthError.value = apiError.value || '登录后数据加载失败'
@@ -117,43 +160,73 @@ export async function loginApi(username: string, password: string): Promise<bool
     apiAuthenticated.value = true
     return true
   } catch (error) {
+    if (generation !== authGeneration) return false
     apiAuthenticated.value = false
     apiAuthError.value = error instanceof Error ? error.message : '登录失败，请稍后重试'
     return false
   } finally {
-    loginPending.value = false
-    apiReady.value = true
+    if (generation === authGeneration) {
+      loginPending.value = false
+      apiReady.value = true
+    }
   }
 }
 
 export async function logoutApi(): Promise<void> {
-  if (!apiMode) return
-  try { await logoutSession() } catch { /* Clear local state regardless. */ }
-  apiAuthenticated.value = false
-  apiReady.value = false
-  apiError.value = ''
-  apiAuthError.value = ''
-  hub.entries = []
-  hub.notices = []
-  apiViews.value = []
-  apiDraftItems.value = []
-  apiMe.value = null
-  apiRole.value = ''
-  apiPersonName.value = ''
-  detailCache.clear()
+  if (!apiMode || logoutInFlight) return
+  logoutInFlight = true
+  const generation = ++authGeneration
+  const logoutRequest = logoutSession().catch(() => undefined)
+  try {
+    await withAuthMutation(() => logoutRequest)
+  } finally {
+    logoutInFlight = false
+    if (generation !== authGeneration) return
+    loginPending.value = false
+    apiAuthenticated.value = false
+    apiReady.value = false
+    apiError.value = ''
+    apiAuthError.value = ''
+    hub.entries = []
+    hub.notices = []
+    apiViews.value = []
+    apiDraftItems.value = []
+    apiMe.value = null
+    apiRole.value = ''
+    apiPersonName.value = ''
+    detailCache.clear()
+    hub.catalog = undefined
+    closeModal()
+    profile.value = 0
+    showRatings.value = false
+    page.value = '工具集市'
+    space.value = '我的发布'
+    ranking.value = '贡献者榜'
+    resetFilters()
+    scope.value = '全部领域'
+  }
 }
 
-export async function loadApi(): Promise<boolean> {
+export async function loadApi(requestGeneration = authGeneration): Promise<boolean> {
   if (!apiMode) return true
+  if (requestGeneration !== authGeneration) return false
   apiReady.value = false
   apiError.value = ''
   try {
     const person = await getMe()
+    if (requestGeneration !== authGeneration) return false
     apiMe.value = person
     apiPersonName.value = person.display_name
     hub.uid = syncPerson(person)
     const views = await getViews()
+    if (requestGeneration !== authGeneration) return false
     apiViews.value = views.items
+    if ((page.value === '审核中心' && !apiReviewerView.value)
+      || (page.value === '系统管理' && !apiOrgView.value)
+      || (page.value === '排行榜' && !apiRankingsView.value)) {
+      page.value = '工具集市'
+      closeModal()
+    }
     if (!views.items.some(item => apiViewId(item) === apiViewKey.value)) {
       const order = ['organization', 'department', 'operations', 'platform', 'application', 'creator', 'personal']
       const preferred = [...views.items].sort(
@@ -168,14 +241,21 @@ export async function loadApi(): Promise<boolean> {
       (a, b) => (rolePriority[a.template_key] ?? 9) - (rolePriority[b.template_key] ?? 9),
     )[0]
     apiRole.value = primaryView?.display_name || '员工'
-    const [result, myTools, favorites, myReviews, notifications, draftPage] = await Promise.all([
+    const [result, myTools, favorites, myReviews, notifications, draftPage, domainPage] = await Promise.all([
       listTools({ limit: 100 }),
       getMyTools(),
       getFavorites(),
       getMyReviews(),
       getNotifications(),
       getDrafts(),
+      listDomains(),
     ])
+    if (requestGeneration !== authGeneration) return false
+    hub.catalog = (domainPage.items || []).map(domain => ({
+      id: domain.display_name,
+      title: domain.display_name,
+      icon: 0,
+    }))
     apiDraftItems.value = draftPage.items || []
     const byId = new Map<string, Entry>()
     for (const card of result.items) byId.set(card.id, toEntry(card, hub.uid))
@@ -187,22 +267,43 @@ export async function loadApi(): Promise<boolean> {
     for (const card of favorites.items) {
       const entry = toEntry(card, hub.uid)
       entry.savers = [hub.uid]
+      const existing = byId.get(card.id)
+      if (existing && existing.author === hub.uid && existing.api) {
+        entry.status = existing.status
+        entry.reason = existing.reason
+        entry.api = {
+          ...entry.api,
+          pendingVersion: existing.api.pendingVersion,
+          returnedReason: existing.api.returnedReason,
+        }
+      }
       byId.set(card.id, entry)
     }
+    const reviewOnly = new Map<string, Entry>()
     for (const review of myReviews.items) {
       const existing = byId.get(review.tool.id)
       if (existing) {
         existing.reviews = [{ uid: hub.uid, score: review.score, text: review.text, time: Date.parse(review.updated_at || '') || Date.now() }]
         if (existing.api) existing.api.myReviewEtag = review.etag
       } else {
-        byId.set(review.tool.id, toEntryFromBrief(review.tool, hub.uid, review))
+        const entry = toEntryFromBrief(review.tool, hub.uid, review)
+        reviewOnly.set(review.tool.id, entry)
       }
     }
+    await Promise.all([...reviewOnly.values()].map(async entry => {
+      try {
+        applyDetail(entry, await getTool(entry.id), hub.uid)
+        byId.set(entry.id, entry)
+      } catch { /* Omit tools that are no longer readable by this user. */ }
+    }))
+    if (requestGeneration !== authGeneration) return false
     hub.entries = [...byId.values()]
+    detailCache.clear()
     hub.notices = notifications.items.map(notice => toNotice(notice, hub.uid))
     apiReady.value = true
     return true
   } catch (error) {
+    if (requestGeneration !== authGeneration) return false
     apiError.value = error instanceof Error ? error.message : '后端连接失败'
     apiReady.value = true
     return false
@@ -213,18 +314,22 @@ async function hydrateEntry(entry: Entry): Promise<void> {
   if (!apiMode) return
   const existing = detailCache.get(entry.id)
   if (existing) return existing
+  const generation = authGeneration
   const task = (async () => {
     const detail = await getTool(entry.id)
-    applyDetail(entry, detail)
+    applyDetail(entry, detail, hub.uid)
     const reviews = await getReviews(entry.id)
-    applyReviews(entry, reviews.items)
+    applyReviews(entry, reviews.items, reviews, hub.uid)
   })()
   detailCache.set(entry.id, task)
   try {
     await task
   } catch (error) {
+    if (detailCache.get(entry.id) !== task) return
     detailCache.delete(entry.id)
-    toast(error instanceof Error ? error.message : '详情加载失败')
+    if (generation === authGeneration) {
+      toast(error instanceof Error ? error.message : '详情加载失败')
+    }
   }
 }
 const baseline=initialOrg(team)
@@ -384,7 +489,8 @@ export function resetFilters() {
 }
 export function navigate(to: typeof page.value) {
   if (apiMode) {
-    const allowed = to === '驾驶舱' || to === '工具集市' || to === '我的空间' || to === '排行榜'
+    const allowed = to === '驾驶舱' || to === '工具集市' || to === '我的空间'
+      || (to === '排行榜' && apiRankingsView.value)
       || (to === '审核中心' && apiReviewerView.value)
       || (to === '系统管理' && apiOrgView.value)
     if (!allowed) {
@@ -420,6 +526,7 @@ export function openDetail(e: Entry, review = false, ratings = false) {
 }
 export function openHash() {
   if (!location.hash.startsWith('#tool/')) { closeModal(); return }
+  if (apiMode && !apiAuthenticated.value) return
   const e = library.value.find(e => '#tool/' + e.id === location.hash)
   if (e) openDetail(e)
   else { closeModal(); toast('此工具不可用或不在你的访问范围内') }
@@ -549,8 +656,19 @@ export async function submitReview(e: Entry, score: number, text: string) {
   const versionId = e.api?.versionId
   if (!versionId) throw Error('版本信息尚未加载，请稍后重试')
   const result = await upsertReview(e.id, versionId, score, text, e.api?.myReviewEtag)
-  e.reviews = [{uid: hub.uid, score: result.score, text: result.text, time: Date.now()}, ...e.reviews.filter(r=>r.uid!==hub.uid)]
-  if (e.api && result.etag) e.api.myReviewEtag = result.etag
+  const saved = result.my_review
+  e.base.votes = result.review_count
+  e.base.rating = result.rating_avg ?? 0
+  e.reviews = [{
+    uid: hub.uid,
+    score: saved?.score ?? score,
+    text: saved?.text ?? text.trim(),
+    time: Date.parse(saved?.updated_at || '') || Date.now(),
+  }, ...e.reviews.filter(r => r.uid !== hub.uid)]
+  if (e.api) {
+    e.api.reviewCount = result.review_count
+    e.api.myReviewEtag = saved?.etag
+  }
 }
 export async function deleteEntryReview(e: Entry) {
   if (!apiMode) {
@@ -559,9 +677,14 @@ export async function deleteEntryReview(e: Entry) {
   }
   const etag = e.api?.myReviewEtag
   if (!etag) throw Error('评价版本信息缺失，请刷新后重试')
-  await removeReview(e.id, etag)
+  const result = await removeReview(e.id, etag)
+  e.base.votes = result.review_count
+  e.base.rating = result.rating_avg ?? 0
   e.reviews = e.reviews.filter(r=>r.uid!==hub.uid)
-  if (e.api) e.api.myReviewEtag = undefined
+  if (e.api) {
+    e.api.reviewCount = result.review_count
+    e.api.myReviewEtag = undefined
+  }
 }
 export function notify(e: Entry, text: string) {
   if (apiMode) return

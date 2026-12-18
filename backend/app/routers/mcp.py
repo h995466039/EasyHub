@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
@@ -145,6 +145,7 @@ def _call(
     db: OrmSession,
     person: Person,
     settings: Settings,
+    request: Request,
 ) -> dict:
     if name == "search_tools":
         department = access.primary_department(db, person)
@@ -221,7 +222,19 @@ def _call(
         )
         return payload
     if name == "list_departments":
+        assignment = access.require_any_permission(
+            db,
+            person,
+            ("departments.read", "directory.read"),
+            assignment_id=request.headers.get("X-Assignment-Id"),
+        )
         departments = orgtree.all_departments(db, person.org_id)
+        allowed = access.assignment_scope_departments(db, assignment, departments)
+        departments = [
+            row
+            for row in departments
+            if row.status == "ACTIVE" and row.id in allowed
+        ]
         if arguments.get("parent_id"):
             departments = [
                 row for row in departments if row.parent_id == arguments["parent_id"]
@@ -235,11 +248,11 @@ def _call(
                     "path_ids": list(row.path_ids or []),
                 }
                 for row in departments
-                if row.status == "ACTIVE"
             ]
         }
     if name == "get_rankings":
         return get_rankings(
+            request=request,
             entity=arguments.get("entity", "tool"),
             metric=arguments.get("metric", "contribution"),
             from_=arguments.get("from"),
@@ -307,6 +320,7 @@ def _call(
 @router.post("/mcp")
 def mcp_endpoint(
     payload: dict,
+    request: Request,
     db: OrmSession = Depends(get_db),
     person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
@@ -381,7 +395,7 @@ def mcp_endpoint(
             "result": _error(f"缺少参数：{', '.join(missing)}", "INVALID_ARGUMENTS"),
         }
     try:
-        data = _call(name, arguments, db, person, settings)
+        data = _call(name, arguments, db, person, settings, request)
     except ApiError as exc:
         return {
             "jsonrpc": "2.0",

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Search, X, LayoutGrid, Sparkles, Blocks, Wrench, SquareTerminal, ChevronDown, ChevronRight, Check, List, Flame, ArrowDownWideNarrow, SearchX, Trophy, SlidersHorizontal, Grid2X2, Tags } from 'lucide-vue-next'
-import { category, query, order, scoped, board, navigate, menu, toggle, ranking, showPerson, resetFilters, scope, limitedOnly, onlyHighScore } from './store'
+import { category, query, order, scoped, board, navigate, menu, toggle, ranking, showPerson, resetFilters, scope, limitedOnly, onlyHighScore, apiMode, apiCanRankings, library } from './store'
 import { types, sorts, sorted, score, number, domains, businessArea } from './model'
 import { area, areaTitle, areaInfo, grid } from './store'
 import { team } from './data'
@@ -9,6 +9,9 @@ import ResourceCard from './ResourceCard.vue'
 import RankNumber from './RankNumber.vue'
 const icons = [LayoutGrid, Sparkles, Blocks, Wrench, SquareTerminal]
 const categories = ['全部', ...types] as const
+const scopeOptions = computed(() => apiMode
+  ? [...new Set(library.value.map(item => item.domain))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  : domains)
 const input = ref<HTMLInputElement>()
 const popular = ['周报生成','Figma','JSON','Excel']
 const tags = computed(() => {
@@ -66,7 +69,7 @@ defineExpose({ focus: () => input.value?.focus() })
             <button class="icon-btn filters" :aria-expanded="menu==='filter'" :class="{accent:onlyHighScore||limitedOnly||scope!=='全部领域'}" title="筛选工具" aria-label="筛选工具" @click="toggle('filter')"><SlidersHorizontal :size="18"/></button>
             <div v-if="menu==='filter'" class="popover filter-form">
               <strong>筛选工具</strong>
-              <label>所属团队<select v-model="scope"><option value="全部领域">不限</option><option v-for="d in domains" :key="d">{{ d }}</option></select></label>
+              <label>所属团队<select v-model="scope"><option value="全部领域">不限</option><option v-for="d in scopeOptions" :key="d" :value="d">{{ d }}</option></select></label>
               <label><input type="checkbox" v-model="limitedOnly"/>限定范围共享</label>
               <label><input type="checkbox" v-model="onlyHighScore"/>评分 4.8 及以上</label>
               <div class="row"><button @click="limitedOnly=onlyHighScore=false;scope='全部领域'">重置</button><button class="accent" @click="menu=''">完成</button></div>
@@ -78,8 +81,9 @@ defineExpose({ focus: () => input.value?.focus() })
           </div>
         </div>
       </div>
-      <div class="result-summary row" v-if="query.trim() || onlyHighScore || limitedOnly || area || scope!=='全部领域'">
+      <div class="result-summary row" v-if="category!=='全部' || query.trim() || onlyHighScore || limitedOnly || area || scope!=='全部领域'">
         <span>{{ hits.length }} 个结果</span>
+        <button v-if="category!=='全部'" @click="category='全部'">{{ category }} <X :size="13"/></button>
         <button v-if="query.trim()" @click="query=''">{{ query }} <X :size="13"/></button>
         <button v-if="scope!=='全部领域'" @click="scope='全部领域'">{{ scope }} <X :size="13"/></button>
         <button v-if="onlyHighScore" @click="onlyHighScore=false">评分 ≥ 4.8 <X :size="13"/></button>
@@ -93,7 +97,7 @@ defineExpose({ focus: () => input.value?.focus() })
       <div class="empty" v-else><SearchX/><h3>没有找到匹配的工具</h3><button class="secondary" @click="clear">查看全部工具</button></div>
     </section>
     <aside>
-      <div class="rail">
+      <div v-if="!apiMode || apiCanRankings" class="rail">
         <div class="rail-title row"><h2><Trophy class="cup" :size="21"/>贡献者榜</h2><button class="row subtle" @click="ranking='贡献者榜';navigate('排行榜')">查看全部<ChevronRight :size="14"/></button></div>
         <button class="row leader" v-for="({uid,value},i) in board.slice(0,5)" :key="uid" @click="showPerson(uid)">
           <RankNumber :index="i"/><img :src="team[uid].face" alt=""/><span>{{ team[uid].name }}</span><b>{{ number(value) }}</b>

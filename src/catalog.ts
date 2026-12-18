@@ -10,7 +10,7 @@ export function areaError(items:AreaItem[],title:string,except='') {
 export function resolveArea(data:Hub,id:string){
   const list=data.catalog ?? defaultCatalog
   const key=data.redirects?.[id] ?? id
-  return list.find(item=>item.id===key) ?? list[0]
+  return list.find(item=>item.id===key) ?? list.find(item=>item.title===id) ?? list[0]
 }
 export function removeArea(data:Hub,id:string,target:string):Hub {
   const items=data.catalog ?? defaultCatalog

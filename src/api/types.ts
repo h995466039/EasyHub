@@ -81,6 +81,12 @@ export type ApiReview = {
   etag?: string
 }
 
+export type ApiReviewMutationResult = {
+  my_review: ApiReview | null
+  review_count: number
+  rating_avg?: number | null
+}
+
 export type ApiToolDetail = ApiToolCard & {
   maintainer?: ApiPersonRef | null
   instructions?: string
@@ -266,6 +272,14 @@ export type ApiDashboardPayload = {
   }
   tasks?: ApiDashboardTask[]
   components?: string[]
+  applications?: {
+    id: string
+    name: string
+    status: string
+    valid_to?: string | null
+    request_count: number
+    success_rate?: number | null
+  }[]
   department_compare?: {
     department: { id: string; name: string }
     effective_runs: number | null
@@ -310,9 +324,10 @@ export type ApiRankingResponse = ApiPage<ApiRankingEntry> & {
   metric: string
   from?: string | null
   to?: string | null
+  time_zone?: string
   as_of?: string
   data_status?: string
-  definition?: string | { label?: string; text?: string } | null
+  definition?: string | { label?: string; definition?: string; text?: string } | null
 }
 
 export type ApiApproval = {
@@ -348,4 +363,12 @@ export type ApiApprovalDetail = ApiApproval & {
   }
   reviewer?: ApiPersonRef
   review_assignment?: { id: string; scope_label: string }
+  transfer?: {
+    id: string
+    from_department_id?: string
+    to_department_id?: string
+    to_maintainer?: ApiPersonRef | null
+    audience?: { mode?: string; departments?: ApiDepartment[] }
+    reason?: string
+  }
 }

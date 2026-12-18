@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Award, Building2, LoaderCircle, RefreshCw, Star, UserRound } from 'lucide-vue-next'
 import { getRankings } from './api/client'
 import type { ApiRankingEntry, ApiRankingResponse } from './api/types'
+import { apiRankingsView } from './store'
 
 type Entity = 'tool' | 'person' | 'department'
 
@@ -13,6 +14,7 @@ const items = ref<ApiRankingEntry[]>([])
 const payload = ref<ApiRankingResponse | null>(null)
 const loading = ref(false)
 const error = ref('')
+let loadSequence = 0
 
 const metricOptions: Record<Entity, { value: string; label: string }[]> = {
   tool: [
@@ -41,15 +43,47 @@ const entities: { id: Entity; label: string }[] = [
 const currentMetricLabel = computed(() =>
   metricOptions[entity.value].find(option => option.value === metric.value)?.label || metric.value,
 )
+const definitionText = computed(() => {
+  const definition = payload.value?.definition
+  if (!definition) return ''
+  if (typeof definition === 'string') return definition
+  return definition.definition || definition.text || definition.label || ''
+})
 
 const supportsPeriod = computed(() =>
-  metric.value === 'contribution' || metric.value === 'active_users',
+  metric.value === 'contribution',
+)
+const alwaysPeriod = computed(() =>
+  ['downloads', 'active_users', 'coverage', 'per_capita'].includes(metric.value),
 )
 
-function formatDate(value?: string) {
+function formatWithZone(value: string, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  try {
+    return new Intl.DateTimeFormat('zh-CN', { ...options, timeZone }).format(date)
+  } catch {
+    return new Intl.DateTimeFormat('zh-CN', options).format(date)
+  }
+}
+
+function formatDate(value?: string, timeZone?: string) {
+  if (!value) return ''
+  return formatWithZone(value, timeZone, {
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  })
+}
+
+function formatDay(value?: string | null, timeZone?: string) {
+  if (!value) return ''
+  return formatWithZone(value, timeZone, { year: 'numeric', month: 'numeric', day: 'numeric' })
+}
+
+function formatPeriodEnd(value?: string | null, timeZone?: string) {
   if (!value) return ''
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
+  if (Number.isNaN(date.getTime())) return value
+  return formatDay(new Date(date.getTime() - 1000).toISOString(), timeZone)
 }
 
 function formatValue(item: ApiRankingEntry) {
@@ -62,7 +96,7 @@ function formatValue(item: ApiRankingEntry) {
   if (entity.value === 'tool') {
     if (metric.value === 'updated_at') {
       const date = new Date(numeric * 1000)
-      return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN')
+      return Number.isNaN(date.getTime()) ? '—' : formatDay(date.toISOString(), payload.value?.time_zone)
     }
     if (metric.value === 'rating_avg') return `${numeric.toFixed(1)} 星`
     if (metric.value === 'contributions' || metric.value === 'contribution') return `${numeric} 积分`
@@ -98,23 +132,27 @@ function itemSubtitle(item: ApiRankingEntry) {
 }
 
 async function load() {
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   items.value = []
+  payload.value = null
   try {
     const response = await getRankings({
       entity: entity.value,
       metric: metric.value,
-      period_mode: supportsPeriod.value ? periodMode.value : 'current',
+      period_mode: alwaysPeriod.value ? 'period' : supportsPeriod.value ? periodMode.value : 'current',
       limit: 50,
-    })
+    }, apiRankingsView.value?.assignment_id)
+    if (sequence !== loadSequence) return
     payload.value = response
     items.value = response.items || []
   } catch (err) {
+    if (sequence !== loadSequence) return
     error.value = err instanceof Error ? err.message : '排行榜加载失败'
     items.value = []
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
@@ -133,7 +171,8 @@ watch([entity, metric, periodMode], load)
   <main class="frame workspace rankings">
     <div class="row page-title">
       <h1>排行榜</h1>
-      <span v-if="payload?.as_of" class="minor">数据截至 {{ formatDate(payload.as_of) }}</span>
+      <span v-if="payload?.from && payload?.to" class="minor">统计期：{{ formatDay(payload.from, payload.time_zone) }} 至 {{ formatPeriodEnd(payload.to, payload.time_zone) }}</span>
+      <span v-if="payload?.as_of" class="minor">数据截至 {{ formatDate(payload.as_of, payload.time_zone) }}</span>
       <button class="row refresh" type="button" :disabled="loading" @click="load">
         <RefreshCw :size="16" :class="{ spin: loading }"/>刷新
       </button>
@@ -160,8 +199,8 @@ watch([entity, metric, periodMode], load)
       </select>
     </div>
 
-    <p v-if="payload?.definition" class="definition minor">
-      {{ currentMetricLabel }}：{{ typeof payload.definition === 'string' ? payload.definition : (payload.definition.text || payload.definition.label) }}
+    <p v-if="definitionText" class="definition minor">
+      {{ currentMetricLabel }}：{{ definitionText }}
     </p>
 
     <div v-if="error" class="error-banner" role="alert">

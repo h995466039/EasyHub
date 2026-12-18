@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowRightLeft, ChevronRight, CircleHelp, Inbox, Star, Download, Compass } from 'lucide-vue-next'
 import { team } from './data'
-import { date, number, points, saves, sorted, sorts, stars, uses, visibility, type Sort } from './model'
+import { date, number, points, saves, sorted, sorts, stars, uses, visibility, type Entry, type Sort } from './model'
 import { drafts, resumeDraft, deleteDraft, publish } from './store'
 import { reviewer, roleName,areaTitle,area } from './store'
 import { FilePenLine, Trash2, Plus } from 'lucide-vue-next'
@@ -17,6 +17,11 @@ const lists = computed(() => ({我的发布: mine.value, 草稿箱: [], 我的�
 const removing = ref('')
 const reviewing = computed(() => page.value === '审核中心')
 const entries = computed(() => reviewing.value ? queue.value : lists.value[space.value])
+function publishStatus(e: Entry) {
+  if (apiMode && e.api?.returnedReason) return '已退回'
+  if (apiMode && e.api?.pendingVersion) return '待审核'
+  return e.status
+}
 </script>
 <template>
   <main class="frame workspace" v-if="page==='排行榜'">
@@ -61,7 +66,7 @@ const entries = computed(() => reviewing.value ? queue.value : lists.value[space
       <AppIcon :name="e.icon"/>
       <span class="grow"><strong>{{ e.name }}</strong><small>{{ team[e.author].name }} · {{ visibility(e) }} · v{{ e.version }}</small></span>
       <span class="hide-small">{{ date(e.time) }}</span>
-      <span v-if="reviewing" class="accent">去审核</span><span v-else-if="space==='我的发布'" :class="{accent:e.status==='待审核'}">{{ e.status }}</span>
+      <span v-if="reviewing" class="accent">去审核</span><span v-else-if="space==='我的发布'" :class="{accent:['待审核','已退回','已暂停'].includes(publishStatus(e))}">{{ publishStatus(e) }}</span>
       <span class="metric" v-else><Star class="star" :size="16"/>{{ space==='我的评价'?e.reviews.find(r=>r.uid===hub.uid)?.score:stars(e) }}</span>
       <ChevronRight :size="17"/>
     </button>

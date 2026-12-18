@@ -8,7 +8,7 @@ import { catalog, areaInfo } from './store'
 import { apiMode } from './api/config'
 import {
   createTool,
-  listDepartments,
+  listDepartmentOptions,
   listDomains,
   patchVersion,
   submitPreview,
@@ -75,7 +75,7 @@ const ALLOWED_EXTENSIONS = ['.zip', '.md', '.txt', '.json', '.py', '.js', '.yml'
 onMounted(async () => {
   if (!apiMode) return
   try {
-    const [domainPage, deptPage] = await Promise.all([listDomains(), listDepartments()])
+    const [domainPage, deptPage] = await Promise.all([listDomains(), listDepartmentOptions()])
     apiDomains.value = domainPage.items || []
     apiDepartments.value = deptPage.items || []
   } catch (err) {
@@ -92,6 +92,12 @@ async function move(step:number, reason='') {
   await nextTick()
   form.value?.closest('dialog')?.scrollTo(0,0)
   form.value?.querySelector<HTMLElement>('.step')?.focus({preventScroll:true})
+}
+function removeFile() {
+  pendingFile.value = null
+  d.file = undefined
+  if (d.api) d.api = { ...d.api, artifactId: undefined, artifactName: undefined }
+  error.value = ''
 }
 function localIssue() {
   if (!apiMode) return validateDraft(d, me.value, mine.value, d.step)
@@ -252,7 +258,7 @@ function attach(event:Event) {
         </div>
         <input v-if="d.mode==='url'" required v-model.trim="d.url" type="url" placeholder="https://" aria-label="资源链接"/>
         <div v-else class="row upload"><label>{{ busy?'正在处理…':d.file?.name || (apiMode ? '选择附件（zip/md/txt/json/py/js/yml/yaml，最多 10 MB）' : '选择本机演示文件（最多 1 MB）') }}<input type="file" :accept="apiMode ? ALLOWED_EXTENSIONS.join(',') : undefined" :disabled="busy" @change="attach"/></label>
-          <button type="button" v-if="d.file" class="icon-btn" aria-label="移除文件" @click="d.file=undefined"><X :size="16"/></button>
+          <button type="button" v-if="d.file" class="icon-btn" aria-label="移除文件" @click="removeFile"><X :size="16"/></button>
         </div>
       </div>
       <div class="two"><label>适用环境<input v-model.trim="d.manifest.environment" required maxlength="100" placeholder="系统、客户端或版本要求"/></label>

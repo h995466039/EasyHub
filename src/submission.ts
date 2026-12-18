@@ -20,7 +20,7 @@ export function validateDraft(d:Draft, viewer:Member, entries:Entry[], through=2
   if (entries.some(e=>e.author===d.uid && e.name===d.name.trim() && e.id!==d.targetId)) return {step:0,message:'你已投稿过同名工具'}
   if (through<1) return
   if (d.mode==='url' && !safeUrl(d.url)) return {step:1,message:'请填写不含账号或密码的 HTTPS 链接'}
-  if (d.mode==='file' && !d.file?.data) return {step:1,message:'请选择本地演示文件'}
+  if (d.mode==='file' && !d.file?.data) return {step:1,message:'请选择工具文件'}
   if (!d.instructions.trim() || !d.manifest.environment.trim() || !d.manifest.access.trim()) return {step:1,message:'请补充使用说明、适用环境和数据访问声明'}
   const missing = extraFields[d.kind].find((_,i)=>!d.manifest.fields[i]?.trim())
   if (missing) return {step:1,message:`请填写${missing}`}

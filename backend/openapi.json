@@ -2467,6 +2467,25 @@
         }
       }
     },
+    "/api/v1/departments/options": {
+      "get": {
+        "tags": [
+          "organization"
+        ],
+        "summary": "List Department Options",
+        "operationId": "list_department_options_api_v1_departments_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/departments/{department_id}/members": {
       "get": {
         "tags": [

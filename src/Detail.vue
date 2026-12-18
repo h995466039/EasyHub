@@ -4,7 +4,7 @@ import { Bookmark, Check, Download, ExternalLink, Share2, Star, Archive, Send } 
 import { team } from './data'
 import { businessArea, extraFields, visibility, reviewScope, canReview, date, number, safeUrl, saves, stars, uses, votes, type Entry } from './model'
 import { hub, me, modal, toast, bookmark, notify, closeModal, publish, showRatings, apiMode, submitReview, deleteEntryReview } from './store'
-import { downloadTool } from './api/client'
+import { downloadTool, openToolLink } from './api/client'
 import AppIcon from './AppIcon.vue'
 import SampleMerge from './SampleMerge.vue'
 import { caseToolId } from './showcase'
@@ -12,6 +12,16 @@ import { isDemo,areaInfo } from './store'
 const { item } = defineProps<{item:Entry}>()
 const owner = computed(()=>item.author===hub.uid)
 const live = computed(()=>item.status==='已上架')
+const statusLabel = computed(()=>{
+  if (apiMode) {
+    if (live.value && item.api?.pendingVersion) return '已上架 · 新版本待审核'
+    if (live.value && item.api?.returnedReason) return '已上架 · 新版本已退回'
+    if (item.api?.returnedReason) return '已退回'
+    if (item.api?.pendingVersion) return '待审核'
+  }
+  return item.status
+})
+const hiddenReviews = computed(()=>apiMode ? Math.max(0, item.base.votes - item.reviews.length) : item.base.votes)
 const saved = computed(()=>item.savers.includes(hub.uid))
 const previous = computed(()=>item.reviews.find(r=>r.uid===hub.uid))
 const author = team[item.author]
@@ -61,9 +71,25 @@ async function acquire() {
   if (!live.value) return
   if (apiMode) {
     if (item.source.kind === 'url') {
-      const url = safeUrl(item.api?.sourceUrl || item.source.url)
-      if (!url) { toast('外链尚未加载，请稍后重试'); return }
-      window.open(url, '_blank', 'noopener,noreferrer')
+      const versionId = item.api?.versionId
+      if (!versionId) { toast('版本信息尚未加载'); return }
+      const popup = window.open('about:blank', '_blank')
+      if (!popup) { toast('浏览器拦截了新窗口，请允许弹窗后重试'); return }
+      popup.opener = null
+      try {
+        const opened = await openToolLink(item.id, versionId)
+        const url = safeUrl(opened.https_url || item.api?.sourceUrl || item.source.url)
+        if (!url) {
+          popup.close()
+          toast('链接无效')
+          return
+        }
+        popup.location.replace(url)
+      } catch (error) {
+        popup.close()
+        toast(error instanceof Error ? error.message : '外链打开失败')
+        return
+      }
     } else {
       const versionId = item.api?.versionId
       if (!versionId) { toast('版本信息尚未加载'); return }
@@ -104,7 +130,7 @@ async function acquire() {
 <template>
   <section class="detail">
     <div class="row heading"><AppIcon :name="item.icon"/><div><h2 id="dialog-name">{{ item.name }}</h2>
-      <div class="row minor"><span :class="'kind kind-'+item.kind">{{ item.kind }}</span> v{{ item.version }} · {{ item.status }}</div></div>
+      <div class="row minor"><span :class="'kind kind-'+item.kind">{{ item.kind }}</span> v{{ item.version }} · {{ statusLabel }}</div></div>
     </div>
     <p>{{ item.desc }}</p>
     <div class="row byline"><img :src="author.face" alt=""/>{{ author.name }} · {{ item.domain }} · {{ date(item.time) }}</div>
@@ -114,8 +140,8 @@ async function acquire() {
       <button class="secondary" v-if="!owner" :class="{accent:saved}" @click="bookmark(item)"><Bookmark :size="16" :fill="saved?'currentColor':'none'"/>{{ saved?'已收藏':'收藏' }}</button>
       <button class="secondary" @click="share=!share"><Share2 :size="16"/>分享</button>
     </div>
-    <div v-if="share" class="sharing"><div class="row"><input :value="link" readonly aria-label="分享链接" @focus="($event.target as HTMLInputElement).select()"/><button class="secondary" @click="copy">复制链接</button></div><small>仅限有访问权限的同事 · 本地原型的发布数据不跨浏览器同步</small></div>
-    <div class="tabs row" v-if="live"><button v-for="t in ['使用说明','评价']" :key="t" :class="{current:tab===t}" @click="tab=t">{{ t }}{{ t==='评价'?` (${item.reviews.length})`:'' }}</button></div>
+    <div v-if="share" class="sharing"><div class="row"><input :value="link" readonly aria-label="分享链接" @focus="($event.target as HTMLInputElement).select()"/><button class="secondary" @click="copy">复制链接</button></div><small>仅限有访问权限的同事{{ apiMode ? ' · 打开链接后需登录并具备访问权限' : ' · 本地原型的发布数据不跨浏览器同步' }}</small></div>
+    <div class="tabs row" v-if="live"><button v-for="t in ['使用说明','评价']" :key="t" :class="{current:tab===t}" @click="tab=t">{{ t }}{{ t==='评价'?` (${apiMode ? votes(item) : item.reviews.length})`:'' }}</button></div>
     <SampleMerge v-if="isDemo && live && !owner && item.id===caseToolId && tab==='使用说明'" :item="item" @rate="tab='评价'"/>
     <div v-if="tab==='使用说明'" class="manual">
       <dl class="properties">
@@ -146,7 +172,7 @@ async function acquire() {
         <div class="row"><img :src="team[r.uid].face" alt=""/>{{ team[r.uid].name }}<Star :size="14" class="star"/>{{ r.score }}<small>{{ date(r.time) }}</small></div>
         <p v-if="r.text">{{ r.text }}</p>
       </div>
-      <p class="minor" v-if="item.base.votes">另有 {{ item.base.votes }} 条历史评分</p>
+      <p class="minor" v-if="hiddenReviews">另有 {{ hiddenReviews }} 条历史评分</p>
       <p class="minor" v-if="!votes(item)">暂无评价</p>
     </template>
     <template v-if="!apiMode && audit">
@@ -161,14 +187,20 @@ async function acquire() {
       <div class="row form-actions" v-else><span>归档后将从集市和榜单移除</span><button @click="confirm=false">取消</button><button class="secondary" @click="item.status='已归档';closeModal();toast('工具已归档')">确认归档</button></div>
     </div>
     <div class="owner" v-else-if="apiMode && owner && tab==='使用说明'">
-      <p class="minor" v-if="item.status==='待审核'">等待独立审核人处理</p>
-      <template v-else-if="item.status==='已退回'">
-        <p v-if="item.reason">退回原因：{{ item.reason }}</p>
+      <p class="minor" v-if="live && item.api?.pendingVersion">新版本已提交，等待独立审核人处理；当前上架版本继续可用</p>
+      <template v-else-if="live && item.api?.returnedReason">
+        <p class="minor">新版本退回原因：{{ item.api.returnedReason }}</p>
         <button class="secondary" @click="publish(item)">编辑后重新提交</button>
       </template>
+      <template v-else-if="item.api?.returnedReason || item.status==='已退回'">
+        <p v-if="item.reason || item.api?.returnedReason">退回原因：{{ item.reason || item.api?.returnedReason }}</p>
+        <button class="secondary" @click="publish(item)">编辑后重新提交</button>
+      </template>
+      <p class="minor" v-else-if="item.status==='待审核'">等待独立审核人处理</p>
       <template v-else-if="item.status==='已归档'">
         <button class="secondary" @click="publish(item)">重新提交审核</button>
       </template>
+      <p v-else-if="item.status==='已暂停'" class="minor">工具已被暂停，当前不可下载或访问，请联系平台运营处理</p>
     </div>
   </section>
 </template>

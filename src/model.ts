@@ -17,7 +17,7 @@ export const extraFields: Record<Kind, string[]> = {
   小工具:['支持平台','使用入口'], 脚本:['运行环境','依赖项','变更范围'],
 }
 export type Member = { name: string; domain: Domain; face: string }
-export type Status = '已上架' | '待审核' | '已退回' | '已归档'
+export type Status = '已上架' | '待审核' | '已退回' | '已归档' | '已暂停'
 export type Review = { uid: number; score: number; text: string; time: number }
 export type SampleRun = {id:string;uid:number;provider:Domain;consumer:Domain;version:string;time:number;rows:number}
 export type FileSource = { kind: 'file'; name: string; data: string } | { kind: 'url'; url: string } | { kind: 'demo' }
@@ -30,6 +30,7 @@ export type ApiEntryMeta = {
   reviewCount?: number
   myReviewEtag?: string
   returnedReason?: string
+  pendingVersion?: boolean
 }
 export type DraftApiMeta = {
   toolId: string
@@ -79,7 +80,11 @@ export function recipients(e:Distribution):Domain[] {
   }
 }
 export function visibility(e:Distribution) {
-  return audienceOf(e)==='ORG'?'全组织':recipients(e).join('、')
+  if (audienceOf(e)==='ORG') return '全组织'
+  const apiEntry = 'api' in e ? (e as Entry).api : undefined
+  if (apiEntry && audienceOf(e)==='OWNER_TREE') return `${e.domain}及下级`
+  if (apiEntry && Array.isArray(e.targets) && e.targets.length) return e.targets.join('、')
+  return recipients(e).join('、')
 }
 export function reviewScope(e:Distribution):Domain|'全组织' {
   if (audienceOf(e)==='ORG') return '全组织'
@@ -101,10 +106,14 @@ export function canReview(e: Entry, uid: number) {
   const required=reviewScope(e)
   return assignmentsFor(uid,'release.review').some(a=>a.scope==='全组织' || a.scope===required)
 }
-export function uses(e: Entry) { return e.base.uses + e.users.length }
-export function saves(e: Entry) { return e.base.saves + e.savers.length }
-export function votes(e: Entry) { return e.base.votes + e.reviews.length }
+export function uses(e: Entry) { return e.api ? e.base.uses : e.base.uses + e.users.length }
+export function saves(e: Entry) { return e.api ? e.base.saves : e.base.saves + e.savers.length }
+export function votes(e: Entry) { return e.api ? e.base.votes : e.base.votes + e.reviews.length }
 export function score(e: Entry) {
+  if (e.api) {
+    if (e.base.votes > 0) return e.base.rating
+    return e.reviews.length ? e.reviews.reduce((v, r) => v + r.score, 0) / e.reviews.length : 0
+  }
   return (e.base.rating * e.base.votes + e.reviews.reduce((v, r) => v + r.score, 0)) / (votes(e) || 1)
 }
 export function stars(e: Entry) { return votes(e) ? score(e).toFixed(1) : '暂无' }

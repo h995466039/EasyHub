@@ -12,7 +12,7 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiCanCreate, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiOrgLabel, apiCanCreate, apiCanRankings, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView } from './store'
 import Approvals from './Approvals.vue'
 import OrgAdmin from './OrgAdmin.vue'
 import Rankings from './Rankings.vue'
@@ -50,15 +50,23 @@ function glow(e:PointerEvent){
 }
 const market = ref<InstanceType<typeof Market>>()
 const dialog = ref<HTMLDialogElement>()
-const pages = computed(() => apiMode
-  ? ['驾驶舱','工具集市','排行榜','我的空间'] as const
-  : ['驾驶舱','工具集市','排行榜','我的空间'] as const)
+const apiPagesWithRankings = ['驾驶舱', '工具集市', '排行榜', '我的空间'] as const
+const apiPagesWithoutRankings = ['驾驶舱', '工具集市', '我的空间'] as const
+const pages = computed<ReadonlyArray<'驾驶舱' | '工具集市' | '排行榜' | '我的空间'>>(() => apiMode
+  ? (apiCanRankings.value ? apiPagesWithRankings : apiPagesWithoutRankings)
+  : apiPagesWithRankings)
 const navIcons: Record<string, Component> = { '驾驶舱': Gauge, '工具集市': Store, '排行榜': Trophy, '我的空间': UserRound }
 const works = computed(() => library.value.filter(e=>e.author===profile.value))
 const unread = computed(() => notices.value.some(n=>!n.read))
+function isEditingTarget(target: EventTarget | null) {
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable)
+}
 function handleKey(e: KeyboardEvent) {
   if (e.key === 'Escape') { menu.value = ''; return }
-  if (e.key==='/' && !e.ctrlKey && !e.metaKey && !document.querySelector('dialog[open]') && !(e.target instanceof HTMLInputElement)) {
+  if (e.key==='/' && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]') && !isEditingTarget(e.target)) {
     e.preventDefault(); menu.value = ''; if (market.value) market.value.focus();else deck.value?.open()
   }
 }
@@ -66,6 +74,9 @@ watch(modal, async value => {
   if (!value) return dialog.value?.close()
   await nextTick(); dialog.value?.showModal(); dialog.value?.scrollTo(0,0)
 })
+watch(apiAuthenticated, authenticated => {
+  if (apiMode && authenticated && location.hash.startsWith('#tool/')) openHash()
+}, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('hashchange',openHash); window.addEventListener('keydown',handleKey)
   if (location.hash) openHash()
@@ -87,7 +98,7 @@ onUnmounted(() => {
         <nav class="row">
           <button v-for="p in pages" :key="p" :aria-current="page===p?'page':undefined" :class="{current:page===p}" @click="navigate(p)"><component :is="navIcons[p]" :size="17"/>{{ p }}</button>
           <button v-if="reviewer || (apiMode && apiReviewerView)" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="!apiMode && queue.length">{{ queue.length }}</sup></button>
-          <button v-if="canAdmin || (apiMode && apiOrgView)" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">系统管理</button>
+          <button v-if="canAdmin || (apiMode && apiOrgView)" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
         </nav>
         <div class="row actions">
           <CommandDeck ref="deck" v-model="dark"/>
@@ -131,7 +142,7 @@ onUnmounted(() => {
               <button @click="toSpace('草稿箱')"><Layers/>草稿箱</button>
               <button @click="toSpace('我的收藏')"><Bookmark/>我的收藏</button>
               <button v-if="reviewer || (apiMode && apiReviewerView)" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
-              <button class="admin-menu" v-if="canAdmin || (apiMode && apiOrgView)" @click="navigate('系统管理')"><Settings2/>系统管理</button>
+              <button class="admin-menu" v-if="canAdmin || (apiMode && apiOrgView)" @click="navigate('系统管理')"><Settings2/>{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
               <button @click="modal='rules'"><Medal/>积分规则</button>
               <button class="menu-find" @click="deck?.open()"><Gauge/>快速搜索</button>
               <button v-if="!apiMode" @click="modal='switch'"><Users/>切换演示身份</button>
@@ -172,7 +183,7 @@ onUnmounted(() => {
           <h2 id="dialog-name">贡献积分规则</h2>
           <p>以当前领域内有权查看的上架工具为准。贡献者积分为其工具积分之和。</p>
           <div v-for="[k,v] in [['首次上架','20 分 / 工具'],['首次有效使用','1 分 / 人'],['有效收藏','2 分 / 人'],['4 星及以上好评','3 分 / 人']]" :key="k" class="row"><span>{{ k }}</span><strong>{{ v }}</strong></div>
-          <p class="minor">试点 v1 · 演示数据。下载、访问和作者本人互动不加分。同一人对同一工具的每项行为只计一次，取消收藏、修改评价或归档后重新计算。</p>
+          <p class="minor">试点 v1 · {{ apiMode ? '当前组织数据' : '演示数据' }}。下载、访问和作者本人互动不加分。同一人对同一工具的每项行为只计一次，取消收藏、修改评价或归档后重新计算。</p>
         </section>
       </div>
       <div v-if="message && modal" class="toast" role="status">{{ message }}</div>

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from ..config import Settings
 from ..deps import get_current_person, get_db, get_settings
-from ..errors import invalid
+from ..errors import forbidden, invalid
 from ..models import (
     Department,
     Domain,
@@ -19,7 +19,7 @@ from ..models import (
     UsageFact,
 )
 from ..serializers import brief_department, brief_domain, brief_person
-from ..services import catalog, metrics_sql, orgtree, pagination, toolstats
+from ..services import access, catalog, metrics_sql, orgtree, pagination, toolstats
 from ..services.cache import cache_get, cache_set
 from ..timeutil import iso, now_utc, period_bounds
 from ..constants import METRIC_DEFINITIONS
@@ -58,6 +58,12 @@ def get_rankings(
     person: Person = Depends(get_current_person),
     settings: Settings = Depends(get_settings),
 ):
+    assignment = access.require_permission(
+        db,
+        person,
+        "rankings.read",
+        assignment_id=request.headers.get("X-Assignment-Id"),
+    )
     if metric not in ENTITY_METRICS.get(entity, set()):
         raise invalid(
             f"{entity} 不支持指标 {metric}。",
@@ -66,6 +72,7 @@ def get_rankings(
     cache_key = (
         "rankings",
         person.id,
+        assignment.id,
         entity,
         metric,
         from_,
@@ -90,11 +97,16 @@ def get_rankings(
 
     departments = orgtree.all_departments(db, person.org_id)
     scope_ids: set[str] | None = None
+    assignment_scope = access.assignment_scope_departments(db, assignment, departments)
     if department_id:
         department = db.get(Department, department_id)
         if department is None or department.org_id != person.org_id:
             raise invalid("部门不存在。")
+        if not access.assignment_covers_department(db, assignment, department.id, departments):
+            raise forbidden("该部门不在当前任职范围内。", "OUT_OF_SCOPE")
         scope_ids = orgtree.subtree_ids(departments, department.id)
+    elif entity == "department":
+        scope_ids = assignment_scope
 
     visible_tools = catalog.visible_listed(db, person)
     if domain_id:

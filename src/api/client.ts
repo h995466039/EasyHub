@@ -16,6 +16,7 @@ import type {
   ApiPage,
   ApiRankingResponse,
   ApiReview,
+  ApiReviewMutationResult,
   ApiSubmitPreview,
   ApiToolCard,
   ApiToolDetail,
@@ -45,6 +46,7 @@ type RequestOptions = {
   headers?: Record<string, string>
   idempotencyKey?: string
   retryAuth?: boolean
+  keepalive?: boolean
 }
 
 const allowDevLogin = import.meta.env.VITE_ALLOW_DEV_LOGIN !== 'false'
@@ -52,6 +54,40 @@ export const devLoginAvailable = allowDevLogin
 
 let sessionReady = false
 let sessionPromise: Promise<void> | null = null
+let authVersion = 0
+let authQueue: Promise<void> | null = null
+
+function sessionChangedError(): ApiError {
+  return new ApiError(401, 'SESSION_CHANGED', '登录状态已变更，请重新登录')
+}
+
+function assertAuthVersion(version: number): void {
+  if (version !== authVersion) throw sessionChangedError()
+}
+
+function invalidateSession(): void {
+  sessionReady = false
+  sessionPromise = null
+}
+
+function enqueueAuth<T>(task: () => Promise<T>): Promise<T> {
+  const previous = authQueue
+  const run = previous ? previous.then(task, task) : task()
+  const tail = run.then(() => undefined, () => undefined)
+  authQueue = tail
+  void tail.then(() => {
+    if (authQueue === tail) authQueue = null
+  })
+  return run
+}
+
+async function waitForAuthIdle(): Promise<void> {
+  while (authQueue) {
+    const tail = authQueue
+    await tail
+    if (authQueue === tail) return
+  }
+}
 
 function apiUrl(path: string): string {
   if (/^https?:\/\//.test(path)) return path
@@ -105,6 +141,7 @@ async function rawRequest<T>(path: string, options: RequestOptions = {}): Promis
     method,
     headers,
     body,
+    keepalive: options.keepalive,
     credentials: 'include',
   })
   const text = await response.text()
@@ -115,61 +152,102 @@ async function rawRequest<T>(path: string, options: RequestOptions = {}): Promis
 
 export async function loginUsername(username: string, password: string): Promise<void> {
   const name = username.trim()
-  await rawRequest('/auth/login', {
-    method: 'POST',
-    body: { username: name, password },
+  const version = ++authVersion
+  invalidateSession()
+  await enqueueAuth(async () => {
+    assertAuthVersion(version)
+    await rawRequest('/auth/login', {
+      method: 'POST',
+      body: { username: name, password },
+    })
+    assertAuthVersion(version)
+    sessionReady = true
   })
-  sessionReady = true
 }
 
 export async function loginDev(person = devPerson, accessCode = ''): Promise<void> {
   if (!allowDevLogin) {
     throw new ApiError(401, 'SSO_REQUIRED', '当前环境需要通过公司 SSO 登录。')
   }
-  await rawRequest('/auth/dev-login', {
-    method: 'POST',
-    body: { person_id: person, access_code: accessCode || undefined },
+  const version = ++authVersion
+  invalidateSession()
+  await enqueueAuth(async () => {
+    assertAuthVersion(version)
+    await rawRequest('/auth/dev-login', {
+      method: 'POST',
+      body: { person_id: person, access_code: accessCode || undefined },
+    })
+    assertAuthVersion(version)
+    sessionReady = true
   })
-  sessionReady = true
 }
 
 export async function logoutSession(): Promise<void> {
-  await rawRequest('/auth/logout', { method: 'POST' })
-  sessionReady = false
+  const version = ++authVersion
+  invalidateSession()
+  try {
+    await enqueueAuth(async () => {
+      await rawRequest('/auth/logout', { method: 'POST', keepalive: true })
+    })
+  } finally {
+    if (version === authVersion) invalidateSession()
+  }
 }
 
-export async function ensureSession(): Promise<void> {
+async function ensureSessionFor(expectedVersion?: number): Promise<void> {
+  if (expectedVersion !== undefined) assertAuthVersion(expectedVersion)
   if (sessionReady) return
-  if (!sessionPromise) {
-    sessionPromise = (async () => {
+  await waitForAuthIdle()
+  if (expectedVersion !== undefined) assertAuthVersion(expectedVersion)
+  if (sessionReady) return
+  let pending = sessionPromise
+  if (!pending) {
+    const version = authVersion
+    pending = (async () => {
       await rawRequest<ApiMe>('/me', { retryAuth: false })
+      assertAuthVersion(version)
       sessionReady = true
-    })().finally(() => { sessionPromise = null })
+    })()
+    sessionPromise = pending
   }
-  return sessionPromise
+  try {
+    await pending
+  } finally {
+    if (sessionPromise === pending) sessionPromise = null
+  }
+}
+
+export function ensureSession(): Promise<void> {
+  return ensureSessionFor()
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  await ensureSession()
-  try {
-    return await rawRequest<T>(path, options)
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401 && options.retryAuth !== false) {
-      sessionReady = false
-      await ensureSession()
-      return rawRequest<T>(path, options)
+  const version = authVersion
+  for (let attempt = 0; ; attempt += 1) {
+    if (sessionReady) assertAuthVersion(version)
+    else await ensureSessionFor(version)
+    try {
+      const result = await rawRequest<T>(path, options)
+      assertAuthVersion(version)
+      return result
+    } catch (error) {
+      assertAuthVersion(version)
+      if (attempt === 0 && error instanceof ApiError && error.status === 401 && options.retryAuth !== false) {
+        sessionReady = false
+        continue
+      }
+      throw error
     }
-    throw error
   }
 }
 
 export const getMe = () => request<ApiMe>('/me')
 export const getViews = () => request<ApiPage<ApiView>>('/me/views')
-export const getMyTools = () => request<ApiPage<ApiToolCard>>('/me/tools')
-export const getFavorites = () => request<ApiPage<ApiToolCard>>('/me/favorites')
-export const getMyReviews = () => request<ApiPage<ApiMyReview>>('/me/reviews')
+export const getMyTools = () => request<ApiPage<ApiToolCard>>('/me/tools?limit=100')
+export const getFavorites = () => request<ApiPage<ApiToolCard>>('/me/favorites?limit=100')
+export const getMyReviews = () => request<ApiPage<ApiMyReview>>('/me/reviews?limit=100')
 export const getNotifications = () =>
-  request<ApiPage<ApiNotice> & { unread_count?: number }>('/me/notifications')
+  request<ApiPage<ApiNotice> & { unread_count?: number }>('/me/notifications?limit=100')
 export const readNotification = (id: string) =>
   request<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: 'PUT' })
 export const readAllNotifications = () =>
@@ -218,14 +296,14 @@ export const upsertReview = (
   text: string,
   etag?: string,
 ) =>
-  request<ApiReview>(`/tools/${encodeURIComponent(toolId)}/reviews/me`, {
+  request<ApiReviewMutationResult>(`/tools/${encodeURIComponent(toolId)}/reviews/me`, {
     method: 'PUT',
     body: { version_id: versionId, score, text },
     headers: etag ? { 'If-Match': etag } : undefined,
   })
 
 export const removeReview = (toolId: string, etag: string) =>
-  request<void>(`/tools/${encodeURIComponent(toolId)}/reviews/me`, {
+  request<ApiReviewMutationResult>(`/tools/${encodeURIComponent(toolId)}/reviews/me`, {
     method: 'DELETE',
     headers: { 'If-Match': etag },
   })
@@ -233,27 +311,41 @@ export const removeReview = (toolId: string, etag: string) =>
 export const getDashboard = (
   templateKey: string,
   assignmentId: string,
-  options: { direction?: 'provider' | 'consumer'; days?: number } = {},
+  options: { direction?: 'provider' | 'consumer'; days?: number; timeZone?: string } = {},
 ) => {
   const params = new URLSearchParams()
   if (options.direction) params.set('direction', options.direction)
   if (options.days) {
-    const to = new Date()
-    const from = new Date(to.getTime() - (options.days - 1) * 86400000)
-    const format = (value: Date) => {
-      const y = value.getFullYear()
-      const m = String(value.getMonth() + 1).padStart(2, '0')
-      const d = String(value.getDate()).padStart(2, '0')
-      return `${y}-${m}-${d}`
-    }
-    params.set('from', format(from))
-    params.set('to', format(to))
+    const today = dateParts(new Date(), options.timeZone)
+    params.set('from', shiftDate(today, -(options.days - 1)))
+    params.set('to', shiftDate(today, 1))
   }
   const suffix = params.toString()
   return request<ApiDashboardPayload>(
     `/dashboards/${encodeURIComponent(templateKey)}${suffix ? `?${suffix}` : ''}`,
     { headers: { 'X-Assignment-Id': assignmentId } },
   )
+}
+
+function dateParts(value: Date, timeZone?: string) {
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
+  }
+  const parts = formatter.formatToParts(value)
+  const pick = (type: 'year' | 'month' | 'day') => Number(parts.find(part => part.type === type)?.value || 0)
+  return { year: pick('year'), month: pick('month'), day: pick('day') }
+}
+
+function shiftDate(parts: { year: number; month: number; day: number }, offset: number) {
+  const value = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + offset))
+  return [
+    value.getUTCFullYear(),
+    String(value.getUTCMonth() + 1).padStart(2, '0'),
+    String(value.getUTCDate()).padStart(2, '0'),
+  ].join('-')
 }
 
 export const listDomains = () => request<ApiPage<ApiDomain>>('/domains')
@@ -344,17 +436,24 @@ export type RankingQuery = {
   limit?: number
 }
 
-export const getRankings = (query: RankingQuery = {}) => {
+export const getRankings = (query: RankingQuery = {}, assignmentId?: string) => {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== null && value !== '') params.set(key, String(value))
   }
   const suffix = params.toString()
-  return request<ApiRankingResponse>(`/rankings${suffix ? `?${suffix}` : ''}`)
+  return request<ApiRankingResponse>(`/rankings${suffix ? `?${suffix}` : ''}`, {
+    headers: assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined,
+  })
 }
 
-export const listDepartments = () =>
-  request<ApiPage<ApiDepartment>>('/departments')
+export const listDepartments = (assignmentId?: string) =>
+  request<ApiPage<ApiDepartment>>('/departments', {
+    headers: assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined,
+  })
+
+export const listDepartmentOptions = () =>
+  request<ApiPage<ApiDepartment>>('/departments/options')
 
 export const listDepartmentMembers = (
   departmentId: string,
@@ -406,15 +505,29 @@ export const decideApproval = (
 
 export type DownloadResult = { blob: Blob; filename: string }
 
+export const openToolLink = (toolId: string, versionId: string) =>
+  request<{ https_url: string; opened_at: string; link_open_id: string }>(
+    `/tools/${encodeURIComponent(toolId)}/link-opens`,
+    {
+      method: 'POST',
+      body: { version_id: versionId },
+    },
+  )
+
 export async function downloadTool(toolId: string, versionId: string): Promise<DownloadResult> {
+  const version = authVersion
   const grant = await request<ApiDownloadGrant>(`/tools/${encodeURIComponent(toolId)}/downloads`, {
     method: 'POST',
     body: { version_id: versionId },
   })
+  assertAuthVersion(version)
   const response = await fetch(apiUrl(grant.content_path), { credentials: 'include' })
+  assertAuthVersion(version)
   if (!response.ok) throw parseError(response.status, await response.text())
   const disposition = response.headers.get('content-disposition') || ''
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
   let filename = match ? decodeURIComponent(match[1]) : `${toolId}-${versionId}`
-  return { blob: await response.blob(), filename }
+  const blob = await response.blob()
+  assertAuthVersion(version)
+  return { blob, filename }
 }

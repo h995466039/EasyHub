@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import {
   apiActiveView,
+  apiMe,
   apiReviewerView,
   apiViewId,
   apiViewLabel,
@@ -36,8 +37,22 @@ const loading = ref(false)
 const error = ref('')
 const direction = ref<Direction>('provider')
 const days = ref(7)
+let loadSequence = 0
 
 const supportsDirection = computed(() => view.value?.template_key === 'department')
+const templateKey = computed(() => view.value?.template_key || '')
+const showsTrend = computed(() => ['personal', 'creator', 'department', 'organization'].includes(templateKey.value))
+const showsTasks = computed(() => ['personal', 'creator', 'department', 'organization', 'operations'].includes(templateKey.value))
+const showsDistribution = computed(() => ['personal', 'creator', 'department', 'organization'].includes(templateKey.value))
+const supportsPeriod = computed(() => ['personal', 'creator', 'department', 'organization', 'application'].includes(templateKey.value))
+
+const applicationStatusLabels: Record<string, string> = {
+  ACTIVE: '生效中',
+  PAUSED: '已暂停',
+  SUSPENDED: '已暂停',
+  EXPIRED: '已过期',
+  REVOKED: '已撤销',
+}
 
 function formatValue(metric: ApiDashboardMetric) {
   if (metric.value === null || metric.value === undefined) {
@@ -62,17 +77,31 @@ function metricHint(metric: ApiDashboardMetric) {
   return metric.basis === 'period' ? '期间统计' : '当前快照'
 }
 
-function formatTime(value?: string | null) {
+function formatWithZone(value: string, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  try {
+    return new Intl.DateTimeFormat('zh-CN', { ...options, timeZone }).format(date)
+  } catch {
+    return new Intl.DateTimeFormat('zh-CN', options).format(date)
+  }
+}
+
+function formatTime(value?: string | null, timeZone?: string) {
+  if (!value) return '—'
+  return formatWithZone(value, timeZone, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function formatDate(value?: string | null, timeZone?: string) {
+  if (!value) return '—'
+  return formatWithZone(value, timeZone, { year: 'numeric', month: 'numeric', day: 'numeric' })
+}
+
+function formatPeriodEnd(value?: string | null, timeZone?: string) {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
-function formatDate(value?: string | null) {
-  if (!value) return '—'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('zh-CN')
+  return formatDate(new Date(date.getTime() - 1000).toISOString(), timeZone)
 }
 
 const maxTrend = computed(() => {
@@ -80,32 +109,38 @@ const maxTrend = computed(() => {
   return Math.max(1, ...values.map(point => point.value || 0))
 })
 
-const asOfText = computed(() => formatTime(data.value?.as_of))
+const asOfText = computed(() => formatTime(data.value?.as_of, data.value?.time_zone))
 const periodText = computed(() => {
-  if (!data.value?.from || !data.value?.to) return ''
-  const from = formatDate(data.value.from)
-  const to = formatDate(data.value.to)
+  if (!supportsPeriod.value || !data.value?.from || !data.value?.to) return ''
+  const from = formatDate(data.value.from, data.value.time_zone)
+  const to = formatPeriodEnd(data.value.to, data.value.time_zone)
   return from === to ? from : `${from} 至 ${to}`
 })
 
 async function load() {
+  const sequence = ++loadSequence
   const current = view.value
   if (!current) {
     data.value = null
+    loading.value = false
     return
   }
   loading.value = true
   error.value = ''
   try {
-    data.value = await getDashboard(current.template_key, current.assignment_id, {
+    const result = await getDashboard(current.template_key, current.assignment_id, {
       ...(supportsDirection.value ? { direction: direction.value } : {}),
       days: days.value,
+      timeZone: apiMe.value?.organization?.time_zone,
     })
+    if (sequence !== loadSequence) return
+    data.value = result
   } catch (err) {
+    if (sequence !== loadSequence) return
     error.value = err instanceof Error ? err.message : '驾驶舱数据加载失败'
     data.value = null
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
@@ -129,9 +164,9 @@ function handleTask(task: ApiDashboardTask) {
 onMounted(load)
 watch(
   () => view.value ? `${view.value.assignment_id}:${view.value.template_key}` : '',
-  () => { direction.value = 'provider'; void load() },
+  () => { data.value = null; direction.value = 'provider'; void load() },
 )
-watch([direction, days], () => { void load() })
+watch([direction, days], () => { data.value = null; void load() })
 </script>
 
 <template>
@@ -141,11 +176,11 @@ watch([direction, days], () => { void load() })
         <h1>{{ view ? apiViewLabel(view) : '驾驶舱' }}</h1>
         <p class="minor" v-if="view">
           {{ view.display_name }} · {{ view.scope_label }}
-          <template v-if="data?.role?.display_name"> · {{ data.role.display_name }}</template>
+          <template v-if="data?.role?.display_name && data.role.display_name !== view.display_name"> · {{ data.role.display_name }}</template>
         </p>
       </div>
       <div class="row title-actions">
-        <select v-model.number="days" aria-label="统计周期">
+        <select v-if="supportsPeriod" v-model.number="days" aria-label="统计周期">
           <option :value="7">近 7 天</option>
           <option :value="14">近 14 天</option>
           <option :value="30">近 30 天</option>
@@ -202,8 +237,8 @@ watch([direction, days], () => { void load() })
         </article>
       </section>
 
-      <div class="dashboard-columns">
-        <section class="panel trend-panel">
+      <div v-if="showsTrend || showsTasks" class="dashboard-columns" :class="{ single: !showsTrend || !showsTasks }">
+        <section v-if="showsTrend" class="panel trend-panel">
           <div class="row panel-head">
             <h2><BarChart3 :size="17"/>趋势</h2>
             <span class="minor">{{ periodText }}</span>
@@ -217,7 +252,7 @@ watch([direction, days], () => { void load() })
           <div v-else class="empty"><Inbox :size="20"/>当前模板暂无趋势数据</div>
         </section>
 
-        <section class="panel tasks-panel">
+        <section v-if="showsTasks" class="panel tasks-panel">
           <div class="row panel-head">
             <h2><ShieldCheck :size="17"/>待办与运营动态</h2>
             <b v-if="data.tasks?.length">{{ data.tasks.length }}</b>
@@ -233,7 +268,7 @@ watch([direction, days], () => { void load() })
         </section>
       </div>
 
-      <div class="dashboard-columns bottom">
+      <div v-if="showsDistribution" class="dashboard-columns bottom">
         <section class="panel">
           <div class="row panel-head">
             <h2><Sparkles :size="17"/>业务领域分布</h2>
@@ -255,13 +290,31 @@ watch([direction, days], () => { void load() })
           <div v-if="data.tools?.items?.length" class="tool-list">
             <div v-for="tool in data.tools.items" :key="tool.tool_id" class="row tool-row">
               <span class="tool-kind">{{ tool.kind }}</span>
-              <span class="grow"><strong>{{ tool.name }}</strong><small>{{ tool.owner_department?.name || '—' }} · 最近使用 {{ formatTime(tool.last_used_at) }}</small></span>
+              <span class="grow"><strong>{{ tool.name }}</strong><small>{{ tool.owner_department?.name || '—' }} · 最近使用 {{ formatTime(tool.last_used_at, data.time_zone) }}</small></span>
               <b>{{ tool.effective_runs }} 次</b>
             </div>
           </div>
           <div v-else class="empty"><Inbox :size="20"/>当前范围暂无工具使用数据</div>
         </section>
       </div>
+
+      <section v-if="data.applications?.length" class="panel applications-panel">
+        <div class="row panel-head"><h2><Sparkles :size="17"/>应用列表</h2><span class="minor">{{ data.applications.length }} 个应用</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>应用</th><th>状态</th><th>请求数</th><th>成功率</th><th>有效期至</th></tr></thead>
+            <tbody>
+              <tr v-for="application in data.applications" :key="application.id">
+                <td><strong>{{ application.name }}</strong></td>
+                <td><span class="status-chip" :class="{ suppressed: application.status !== 'ACTIVE' }">{{ applicationStatusLabels[application.status] || application.status }}</span></td>
+                <td>{{ application.request_count ?? 0 }}</td>
+                <td>{{ application.success_rate === null || application.success_rate === undefined ? '—' : `${(application.success_rate * 100).toFixed(1)}%` }}</td>
+                <td>{{ formatDate(application.valid_to, data.time_zone) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section v-if="data.department_compare?.length" class="panel compare-panel">
         <div class="row panel-head"><h2><Users :size="17"/>部门对比</h2><span class="minor">{{ data.department_compare.length }} 个部门</span></div>
@@ -282,12 +335,6 @@ watch([direction, days], () => { void load() })
         </div>
       </section>
 
-      <section v-if="data.components?.length" class="panel components-panel">
-        <div class="row panel-head"><h2>模板组件</h2></div>
-        <div class="row component-list">
-          <span v-for="component in data.components" :key="component" class="meta-chip">{{ component }}</span>
-        </div>
-      </section>
     </template>
 
     <div v-else-if="!loading && !error" class="empty"><Inbox :size="22"/>当前账号暂无可用驾驶舱视角</div>
@@ -310,12 +357,13 @@ watch([direction, days], () => { void load() })
 .direction-switch{margin-left:auto;gap:6px}
 .direction-switch button{padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#5c6675;cursor:pointer;font-size:12px}
 .direction-switch button.active{background:#fff3ea;border-color:#f3c7ac;color:var(--orange);font-weight:600}
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:18px}
+.metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
 .metric-card{padding:16px 16px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;display:grid;gap:10px}
 .metric-title{justify-content:space-between;color:#667182;font-size:13px;font-weight:600}.metric-title svg{color:var(--orange)}
 .metric-value{display:flex;align-items:baseline;gap:5px;color:var(--ink)}.metric-value strong{font-size:26px;line-height:1}.metric-value small{font-size:12px;color:var(--muted)}
 .metric-hint{font-size:12px;color:var(--muted);line-height:1.5}
 .dashboard-columns{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-bottom:16px}.dashboard-columns.bottom{grid-template-columns:1fr 1fr}
+.dashboard-columns.single,.dashboard-columns.bottom.single{grid-template-columns:1fr}
 .panel{border:1px solid var(--line);border-radius:14px;background:#fff;padding:16px 18px;min-height:180px}
 .panel-head{justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px}.panel-head h2{display:flex;align-items:center;gap:7px;margin:0;font-size:15px}.panel-head h2 svg{color:var(--orange)}
 .panel-head b{font-size:12px;background:#fff1e5;color:#d96325;padding:2px 8px;border-radius:999px}
@@ -333,13 +381,15 @@ watch([direction, days], () => { void load() })
 .tool-row{gap:10px;padding:8px 0;border-bottom:1px solid #f2f4f7;align-items:center}.tool-row:last-child{border-bottom:0}
 .tool-kind{font-size:11px;padding:3px 7px;border-radius:6px;background:#eef4fb;color:#35577e;flex:none}
 .tool-row b{font-size:13px;color:var(--ink);white-space:nowrap}
-.compare-panel,.components-panel{margin-bottom:16px}
+.compare-panel,.applications-panel{margin-bottom:16px}
 .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #f0f2f5;white-space:nowrap}th{color:var(--muted);font-weight:600;font-size:12px}td{color:#3f4a5a}
 .status-chip{font-size:11px;padding:2px 8px;border-radius:999px;background:#eaf6ee;color:#277444}.status-chip.suppressed{background:#f1f3f6;color:#78818e}
-.component-list{gap:8px;flex-wrap:wrap}
 .empty{padding:28px 12px;display:grid;justify-items:center;gap:8px;color:var(--muted);text-align:center}
 .error-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:#fff1ef;color:#9c3424;margin-bottom:14px}
 .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+@media(min-width:1180px){.metric-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:700px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
+@media(max-width:420px){.metric-grid{grid-template-columns:1fr}}
 @media(max-width:860px){.dashboard-columns,.dashboard-columns.bottom{grid-template-columns:1fr}.api-dashboard{margin-top:20px}.page-title h1{font-size:22px}.direction-switch{margin-left:0}}
 </style>

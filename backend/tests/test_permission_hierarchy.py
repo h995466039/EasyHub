@@ -124,6 +124,72 @@ def test_subdepartment_minister_manages_only_own_department_subtree(api):
     assert outside.json()["code"] == "OUT_OF_SCOPE"
 
 
+def test_department_directory_requires_permission_and_respects_scope(api):
+    api.login("p_lin")
+    denied = api.get("/departments")
+    assert denied.status_code == 403
+    options = api.get("/departments/options")
+    assert options.status_code == 200, options.text
+    option_items = options.json()["items"]
+    assert {"dep_root", "dep_dev", "dep_ops", "dep_fin"} <= {
+        item["id"] for item in option_items
+    }
+    assert all(
+        set(item) == {"id", "name", "parent_id", "path_ids"} for item in option_items
+    )
+
+    api.login("p_zhou")
+    created = api.post(
+        "/departments",
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+        json={"parent_id": "dep_ops", "name": "维护系统部值班组", "code": "SYS_OPS_TEAM"},
+    )
+    assert created.status_code == 201, created.text
+    child = created.json()
+
+    scoped = api.get("/departments", headers={"X-Assignment-Id": "a_zhou_ops"})
+    assert scoped.status_code == 200, scoped.text
+    items = scoped.json()["items"]
+    assert {item["id"] for item in items} == {"dep_ops", child["id"]}
+    root = next(item for item in items if item["id"] == "dep_ops")
+    assert root["has_children"] is True
+
+    filtered = api.get(
+        "/departments",
+        params={"q": "维护系统部"},
+        headers={"X-Assignment-Id": "a_zhou_ops"},
+    )
+    assert filtered.status_code == 200
+    filtered_items = filtered.json()["items"]
+    assert any(
+        item["id"] == "dep_ops" and item["has_children"] is True
+        for item in filtered_items
+    )
+
+    default_scope = api.get("/departments")
+    assert default_scope.status_code == 200
+    assert {item["id"] for item in default_scope.json()["items"]} == {
+        "dep_ops",
+        child["id"],
+    }
+
+    foreign = api.get("/departments", headers={"X-Assignment-Id": "a_shen_admin"})
+    assert foreign.status_code == 403
+    assert foreign.json()["code"] == "ASSIGNMENT_INVALID"
+
+    api.login("p_chen")
+    reviewer = api.get("/departments", headers={"X-Assignment-Id": "a_chen_review"})
+    assert reviewer.status_code == 200, reviewer.text
+    assert {item["id"] for item in reviewer.json()["items"]} == {"dep_dev"}
+
+    api.login("p_xu")
+    root_reviewer = api.get("/departments", headers={"X-Assignment-Id": "a_xu_review"})
+    assert root_reviewer.status_code == 200, root_reviewer.text
+    assert {"dep_root", "dep_dev", "dep_ops", "dep_fin", child["id"]} <= {
+        item["id"] for item in root_reviewer.json()["items"]
+    }
+
+
 def test_root_minister_keeps_organization_scope(api):
     api.login("p_shen")
     views = api.get("/me/views").json()["items"]
