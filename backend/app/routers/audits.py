@@ -38,17 +38,17 @@ def list_audits(
             "ASSIGNMENT_REQUIRED",
             "审计查询必须携带 X-Assignment-Id，并使用当前页面的有效任职。",
         )
-    access.require_permission(db, person, "audit.read", assignment_id=assignment_id)
-    audit_assignments = access.permission_assignments(db, person, "audit.read")
+    assignment = access.require_permission(
+        db, person, "audit.read", assignment_id=assignment_id
+    )
+    scope_departments = access.assignment_scope_departments(db, assignment)
     stmt = select(Audit).where(Audit.org_id == person.org_id)
-    if not any(row.scope_kind == "ROOT" for row in audit_assignments):
-        allowed: set[str] = set()
-        for row in audit_assignments:
-            allowed |= access.assignment_scope_departments(db, row)
-        if not allowed:
+    if assignment.scope_kind != "ROOT":
+        if not scope_departments:
             raise ApiError(403, "OUT_OF_SCOPE", "当前任职没有可查看的审计范围。")
         stmt = stmt.where(
-            Audit.scope_kind == "DEPARTMENT", Audit.scope_id.in_(allowed)
+            Audit.scope_kind == "DEPARTMENT",
+            Audit.scope_id.in_(scope_departments),
         )
     if object_type:
         stmt = stmt.where(Audit.object_type == object_type)
@@ -67,14 +67,56 @@ def list_audits(
             stmt.order_by(Audit.occurred_at.desc(), Audit.id.desc())
         ).all()
     )
+    snapshot_rows = tuple(
+        sorted(
+            (
+                row.id,
+                row.actor_id,
+                row.assignment_id or "",
+                row.scope_kind,
+                row.scope_id or "",
+                row.action,
+                row.object_type,
+                row.object_id,
+                row.actor_snapshot,
+                row.object_snapshot,
+                row.before,
+                row.after,
+                row.reason or "",
+                row.request_id or "",
+                row.occurred_at.isoformat() if row.occurred_at else "",
+            )
+            for row in rows
+        )
+    )
     fp = pagination.fingerprint(
         kind="audits",
         person=person.id,
+        org_id=person.org_id,
+        assignment=assignment.id,
+        assignment_revision=assignment.revision,
+        assignment_scope=(
+            assignment.scope_kind,
+            assignment.scope_id,
+            bool(assignment.include_descendants),
+            tuple(sorted(scope_departments)),
+        ),
+        assignment_context=(
+            assignment.role_id,
+            assignment.scope_label or "",
+            assignment.valid_from.isoformat() if assignment.valid_from else "",
+            assignment.valid_to.isoformat() if assignment.valid_to else "",
+            assignment.revoked_at.isoformat() if assignment.revoked_at else "",
+        ),
         object_type=object_type,
         object_id=object_id,
         action=action,
         from_=from_,
         to=to,
+        time_zone=settings.time_zone,
+        sort="occurred_at_desc,id_desc",
+        snapshot=snapshot_rows,
+        ordered=tuple(row.id for row in rows),
     )
     window, next_cursor = pagination.paginate(rows, cursor, fp, limit)
     items = [

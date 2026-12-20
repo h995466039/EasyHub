@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Check, CircleAlert, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { confirmTransfer, getTransfer } from './api/client'
 import type { ApiTransfer } from './api/types'
 import { apiHasReview, closeModal, loadApi, navigate, pendingApprovalId, toast } from './store'
+import { transferAudienceView } from './publishApi'
 
 const props = defineProps<{ transferId: string }>()
 const transfer = ref<ApiTransfer | null>(null)
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
+const audienceView = computed(() => transferAudienceView(transfer.value || {}))
 
 const stateLabels: Record<string, string> = {
   PENDING_CONFIRM: '待交出方与接收方确认',
@@ -92,10 +94,16 @@ watch(() => props.transferId, load)
         <dt>接收部门</dt><dd>{{ transfer.to_department?.name || '—' }}</dd>
         <dt>原维护人</dt><dd>{{ transfer.from_maintainer?.display_name || '—' }}</dd>
         <dt>新维护人</dt><dd>{{ transfer.to_maintainer?.display_name || '—' }}</dd>
-        <dt>拟共享范围</dt>
+        <dt>当前共享范围</dt><dd>{{ audienceView.current }}</dd>
+        <dt>拟共享范围</dt><dd>{{ audienceView.proposed }}</dd>
+        <dt>读者变化</dt>
         <dd>
-          {{ transfer.audience?.summary?.direct_label || transfer.audience?.mode || '—' }}
-          <template v-if="transfer.audience?.summary?.inherited_label">；{{ transfer.audience.summary.inherited_label }}</template>
+          <span>{{ audienceView.readerChanges.summary }}</span>
+          <div v-if="audienceView.readerChanges.listsAvailable" class="reader-change-grid">
+            <div><b>新增读者</b><span>{{ audienceView.readerChanges.added.join('、') || '无' }}</span></div>
+            <div><b>失去读者</b><span>{{ audienceView.readerChanges.removed.join('、') || '无' }}</span></div>
+            <div><b>保留读者</b><span>{{ audienceView.readerChanges.retained.join('、') || '无' }}</span></div>
+          </div>
         </dd>
         <dt>移交说明</dt><dd>{{ transfer.reason || '—' }}</dd>
         <template v-if="transfer.approval_state">
@@ -140,6 +148,7 @@ watch(() => props.transferId, load)
 .error-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;background:#fff1ef;color:#9c3424;font-size:13px}
 .steps{gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.steps span{display:flex;align-items:center;gap:4px;padding:5px 9px;border-radius:999px;background:#f3f5f8}.steps span.done{background:#e8f6ee;color:#166534}.steps i{flex:1;min-width:16px;height:1px;background:#dfe3e8}
 .properties{margin:0;display:grid;grid-template-columns:96px minmax(0,1fr);background:#f7f8fa;padding:14px 16px;border-radius:8px;gap:9px 14px;font-size:13px;line-height:1.6}.properties dt{color:#717986}.properties dd{margin:0;color:#343c4a;white-space:pre-line;overflow-wrap:anywhere}
+.reader-change-grid{display:grid;gap:5px;margin-top:6px}.reader-change-grid div{display:grid;grid-template-columns:68px minmax(0,1fr);gap:6px}.reader-change-grid b{font-weight:600}
 .returned{display:flex;gap:10px;padding:12px 14px;border-radius:8px;background:#fff4ed;color:#9a3412;font-size:13px}.returned p{margin:4px 0 0}
 .actions{justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}

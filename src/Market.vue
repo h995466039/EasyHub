@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Search, X, LayoutGrid, Sparkles, Blocks, Wrench, SquareTerminal, ChevronDown, ChevronRight, Check, List, Flame, ArrowDownWideNarrow, SearchX, Trophy, SlidersHorizontal, Grid2X2, Tags, LoaderCircle, RefreshCw } from 'lucide-vue-next'
-import { category, query, order, scoped, board, navigate, menu, toggle, ranking, rankingsEntity, rankingsMetric, rankingsDomainId, showPerson, resetFilters, scope, limitedOnly, onlyHighScore, apiMode, apiCanRankings, apiRankingsView, area, areaTitle, areaInfo, grid, apiDomainList, apiViews, savePrefs, catalog, hub } from './store'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Search, X, LayoutGrid, Sparkles, Blocks, Wrench, SquareTerminal, ChevronDown, ChevronRight, Check, List, Flame, ArrowDownWideNarrow, SearchX, Trophy, Grid2X2, Tags, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { category, query, tag, limitedOnly, onlyHighScore, order, scoped, board, navigate, menu, toggle, ranking, rankingsEntity, rankingsMetric, rankingsDomainId, showPerson, resetFilters, scope, apiMode, apiCanRankings, apiRankingsView, area, areaTitle, areaInfo, grid, apiDomainList, apiViews, savePrefs, restoreMarketFilterPrefs, catalog, hub } from './store'
 import { types, sorts, sorted, score, number, domains, businessArea, type Entry, type Domain } from './model'
 import { team } from './data'
 import ResourceCard from './ResourceCard.vue'
@@ -12,6 +12,7 @@ import type { ApiDepartment } from './api/types'
 
 const icons = [LayoutGrid, Sparkles, Blocks, Wrench, SquareTerminal]
 const categories = ['全部', ...types] as const
+const RATING_THRESHOLD = 4.8
 const input = ref<HTMLInputElement>()
 const apiItems = ref<Entry[]>([])
 const apiLoading = ref(false)
@@ -26,6 +27,7 @@ const apiBoardLoading = ref(false)
 let listSequence = 0
 let boardSequence = 0
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
+let restoringFilters = false
 
 const scopeOptions = computed(() => apiMode
   ? apiDepartments.value.map(dept => ({
@@ -34,37 +36,53 @@ const scopeOptions = computed(() => apiMode
     }))
   : domains.map(name => ({ value: name, label: name })))
 
-const hotTerms = computed(() => {
-  if (apiMode) {
-    return (apiFacets.value.tags || [])
-      .slice(0, 4)
-      .map(item => item.name)
-      .filter(Boolean)
-  }
-  return ['周报生成', 'Figma', 'JSON', 'Excel']
-})
+function normalizedTag(value: string) {
+  return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+}
 
-const tags = computed(() => {
-  if (apiMode) return (apiFacets.value.tags || []).slice(0, 10).map(item => item.name)
-  const seen = new Map<string, number>()
-  for (const item of scoped.value) for (const tag of item.tags) seen.set(tag, (seen.get(tag) || 0) + 1)
-  return [...seen.keys()].sort((a, b) => seen.get(b)! - seen.get(a)!).slice(0, 10)
+function demoMatches(entry: Entry, includeTag = true) {
+  if (category.value !== '全部' && entry.kind !== category.value) return false
+  if (limitedOnly.value && !entry.limited) return false
+  if (onlyHighScore.value && score(entry) < RATING_THRESHOLD) return false
+  const terms = query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean)
+  if (terms.length) {
+    const text = [entry.name, entry.desc, entry.kind, ...entry.tags, team[entry.author]?.name || '', entry.domain, areaInfo(businessArea(entry)).title].join(' ').toLocaleLowerCase()
+    if (!terms.every(term => text.includes(term))) return false
+  }
+  if (includeTag && tag.value) {
+    const selected = normalizedTag(tag.value)
+    if (!entry.tags.some(item => normalizedTag(item) === selected)) return false
+  }
+  return true
+}
+
+const tagOptions = computed(() => {
+  const names = apiMode
+    ? (apiFacets.value.tags || []).slice(0, 20).map(item => item.name).filter(Boolean)
+    : (() => {
+        const seen = new Map<string, number>()
+        for (const item of scoped.value) {
+          if (!demoMatches(item, false)) continue
+          for (const value of item.tags) seen.set(value, (seen.get(value) || 0) + 1)
+        }
+        return [...seen.keys()].sort((a, b) => seen.get(b)! - seen.get(a)!)
+      })()
+  if (tag.value && !names.includes(tag.value)) names.unshift(tag.value)
+  return names
 })
+const tags = computed(() => tagOptions.value.slice(0, 10))
+const hotTerms = computed(() => tags.value.slice(0, 4))
 
 const hits = computed(() => {
-  const terms = query.value.toLowerCase().trim().split(/\s+/)
-  return sorted(scoped.value.filter(e => {
-    if (category.value !== '全部' && e.kind !== category.value) return false
-    if (limitedOnly.value && !e.limited || onlyHighScore.value && score(e) < 4.8) return false
-    const text = [e.name, e.desc, e.kind, ...e.tags, team[e.author]?.name || '', e.domain, areaInfo(businessArea(e)).title].join(' ').toLowerCase()
-    return terms.every(t => text.includes(t))
-  }), order.value)
+  return sorted(scoped.value.filter(entry => demoMatches(entry)), order.value)
 })
 
 const displayItems = computed(() => apiMode ? apiItems.value : hits.value)
 const hasActiveFilters = computed(() =>
-  category.value !== '全部' || Boolean(query.value.trim()) || onlyHighScore.value
-  || limitedOnly.value || Boolean(area.value) || scope.value !== '全部领域',
+  category.value !== '全部' || Boolean(query.value.trim())
+  || Boolean(area.value) || Boolean(tag.value)
+  || limitedOnly.value || onlyHighScore.value
+  || scope.value !== '全部领域',
 )
 
 function kindQuery() {
@@ -111,9 +129,10 @@ async function loadApiTools(reset: boolean) {
       kind: kindQuery(),
       domain_id: domainIdForFilter(),
       owner_dept_id: ownerDept,
-      sort: sortQuery(),
-      min_rating: onlyHighScore.value ? 4.8 : undefined,
+      tag: tag.value.trim() || undefined,
+      min_rating: onlyHighScore.value ? RATING_THRESHOLD : undefined,
       limited_only: limitedOnly.value || undefined,
+      sort: sortQuery(),
       include_facets: true,
       cursor: reset ? undefined : apiNextCursor.value || undefined,
       limit: 20,
@@ -197,12 +216,16 @@ function search(term: string) {
   window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 }
 
+function selectTag(value: string) {
+  tag.value = value
+  menu.value = ''
+  window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
+
 function clear() {
   resetFilters()
   scope.value = '全部领域'
-  area.value = ''
-  query.value = ''
-  category.value = '全部'
+  savePrefs()
 }
 
 function selectTapFilter(key: string) {
@@ -220,6 +243,14 @@ onMounted(async () => {
   } catch {
     apiDepartments.value = []
   }
+  restoringFilters = true
+  restoreMarketFilterPrefs({
+    scopes: apiDepartments.value.map(dept => dept.name),
+    areas: apiDomainList.value.map(domain => domain.display_name),
+  })
+  savePrefs()
+  await nextTick()
+  restoringFilters = false
   await loadApiTools(true)
   await loadBoard()
 })
@@ -227,9 +258,19 @@ onUnmounted(() => { if (debounceTimer) clearTimeout(debounceTimer) })
 defineExpose({ focus: () => input.value?.focus() })
 
 watch(
-  [query, category, order, scope, area, limitedOnly, onlyHighScore, () => apiViews.value.length],
+  [
+    query,
+    category,
+    order,
+    scope,
+    area,
+    tag,
+    limitedOnly,
+    onlyHighScore,
+    () => apiViews.value.length,
+  ],
   () => {
-    if (!apiMode) return
+    if (!apiMode || restoringFilters) return
     savePrefs()
     scheduleApiLoad()
   },
@@ -251,7 +292,7 @@ watch(
           <kbd v-else>/</kbd>
           <button class="primary" type="submit">搜索</button>
         </form>
-        <div v-if="hotTerms.length" class="hot row"><span class="row"><Flame :size="15"/>热门搜索</span><button v-for="t in hotTerms" :key="t" @click="search(t)">{{ t }}</button></div>
+        <div v-if="hotTerms.length" class="hot row"><span class="row"><Flame :size="15"/>热门标签</span><button v-for="t in hotTerms" :key="t" :aria-pressed="tag === t" @click="selectTag(t)">{{ t }}</button></div>
       </div>
       <div class="art" aria-hidden="true"></div>
     </div>
@@ -269,17 +310,17 @@ watch(
               <button v-for="s in sorts" :key="s" :class="{ accent: order === s }" @click="order = s; menu = ''">{{ s }} <Check v-if="order === s" :size="15"/></button>
             </div>
           </div>
-          <div class="anchor" @click.stop>
-            <button class="icon-btn filters" :aria-expanded="menu === 'filter'" :class="{ accent: onlyHighScore || limitedOnly || scope !== '全部领域' || area }" title="筛选工具" aria-label="筛选工具" @click="toggle('filter')"><SlidersHorizontal :size="18"/></button>
-            <div v-if="menu === 'filter'" class="popover filter-form">
-              <strong>筛选工具</strong>
-              <label>所属团队<select v-model="scope"><option value="全部领域">不限</option><option v-for="d in scopeOptions" :key="d.value" :value="d.value">{{ d.label }}</option></select></label>
-              <label>业务领域<select v-model="area"><option value="">全部领域</option><option v-for="d in apiMode ? apiDomainList : []" :key="d.id" :value="d.display_name">{{ d.display_name }}</option><option v-for="a in apiMode ? [] : catalog" :key="a.id" :value="a.title">{{ a.title }}</option></select></label>
-              <label><input type="checkbox" v-model="limitedOnly"/>限定范围共享</label>
-              <label><input type="checkbox" v-model="onlyHighScore"/>评分 4.8 及以上</label>
-              <div class="row"><button type="button" @click="limitedOnly = onlyHighScore = false; scope = '全部领域'; area = ''">重置</button><button type="button" class="accent" @click="menu = ''">完成</button></div>
-            </div>
-          </div>
+          <label class="filter-select">所属团队
+            <select v-model="scope" aria-label="按所属团队筛选"><option value="全部领域">不限</option><option v-for="d in scopeOptions" :key="d.value" :value="d.value">{{ d.label }}</option></select>
+          </label>
+          <label class="filter-select">业务领域
+            <select v-model="area" aria-label="按业务领域筛选"><option value="">全部领域</option><option v-for="d in apiMode ? apiDomainList : []" :key="d.id" :value="d.display_name">{{ d.display_name }}</option><option v-for="a in apiMode ? [] : catalog" :key="a.id" :value="a.title">{{ a.title }}</option></select>
+          </label>
+          <label class="filter-select">标签
+            <select v-model="tag" aria-label="按标签筛选"><option value="">全部标签</option><option v-for="t in tagOptions" :key="t" :value="t">{{ t }}</option></select>
+          </label>
+          <label class="filter-check" :class="{ active: onlyHighScore }"><input v-model="onlyHighScore" type="checkbox" aria-label="仅看评分 4.8 及以上"><span>评分 ≥ 4.8</span></label>
+          <label class="filter-check" :class="{ active: limitedOnly }"><input v-model="limitedOnly" type="checkbox" aria-label="仅看限定范围共享"><span>限定范围</span></label>
           <div class="row view-toggle">
             <button class="icon-btn" title="网格视图" aria-label="网格视图" :aria-pressed="grid" @click="grid = true"><Grid2X2 :size="18"/></button>
             <button class="icon-btn" title="列表视图" aria-label="列表视图" :aria-pressed="!grid" @click="grid = false"><List :size="19"/></button>
@@ -295,6 +336,7 @@ watch(
         <button v-if="query.trim()" @click="query = ''">{{ query }} <X :size="13"/></button>
         <button v-if="scope !== '全部领域'" @click="scope = '全部领域'">{{ scope }} <X :size="13"/></button>
         <button v-if="area" @click="area = ''">{{ areaTitle }} <X :size="13"/></button>
+        <button v-if="tag" @click="tag = ''">标签：{{ tag }} <X :size="13"/></button>
         <button v-if="onlyHighScore" @click="onlyHighScore = false">评分 ≥ 4.8 <X :size="13"/></button>
         <button v-if="limitedOnly" @click="limitedOnly = false">限定范围共享 <X :size="13"/></button>
         <button class="accent" @click="clear">清除条件</button>
@@ -345,16 +387,15 @@ watch(
       </div>
       <div class="rail" v-if="tags.length">
         <div class="rail-title row"><h2><Tags :size="20" class="accent"/>热门标签</h2></div>
-        <div class="row tag-list"><button v-for="t in tags" :key="t" @click="search(t)"><span>#</span> {{ t }}</button></div>
+        <div class="row tag-list"><button v-for="t in tags" :key="t" :class="{ active: tag === t }" :aria-pressed="tag === t" @click="selectTag(t)"><span>#</span> {{ t }}</button></div>
       </div>
     </aside>
   </main>
 </template>
 <style scoped>
-.filter-form select{max-width:118px}.categories button svg{transition:transform .24s ease}.categories button:hover svg{transform:rotate(-10deg) scale(1.1)}.categories button.active svg{animation:pop .29s ease}.finder .search{transition:box-shadow .22s,border-color .22s}.result-summary{animation:arrive .2s}.hot button{transition:transform .2s}.hot button:hover{transform:translateY(-2px)}
-.controls .filter-form{width:238px;gap:15px;padding:16px}.filter-form select{margin-left:auto;padding:6px;border:1px solid #dfe2e7;border-radius:6px;background:white}.filter-form .row{gap:8px}
+.categories button svg{transition:transform .24s ease}.categories button:hover svg{transform:rotate(-10deg) scale(1.1)}.categories button.active svg{animation:pop .29s ease}.finder .search{transition:box-shadow .22s,border-color .22s}.result-summary{animation:arrive .2s}.hot button{transition:transform .2s}.hot button:hover{transform:translateY(-2px)}
 .rail-note{margin:0 0 8px;color:var(--muted);font-size:12px}.load-more-wrap{display:flex;justify-content:center;padding:18px 0 4px}.api-inline-error{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:8px;background:#fff1ef;color:#9c3424;font-size:13px;margin-bottom:12px}.avatar-letter{width:33px;height:33px;border-radius:50%;background:#fff1e7;color:#b84307;display:grid;place-items:center;font-size:13px;font-weight:650}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
-@media(max-width:680px){.controls .filter-form{right:auto;left:-90px}.controls .sort+.popover{right:auto;left:0}}
+@media(max-width:680px){.controls .sort+.popover{right:auto;left:0}}
 .search-band{background:#fff2e7;position:relative;overflow:hidden;border-bottom:1px solid #ffead9}
 .search-band:before{content:'';position:absolute;right:-5%;top:0;width:67%;height:100%;background:url('./assets/pattern.webp') center left/100% 100% no-repeat}
 .banner{display:flex;align-items:center;position:relative;height:244px}
@@ -364,23 +405,23 @@ h1{font-size:35px;font-weight:760;line-height:1.32;margin:0 0 19px;color:#21232b
 .search:focus-within{border-color:#ff945f;box-shadow:0 0 0 3px #ff651314}.search input{flex:1;min-width:0;color:var(--ink);font-size:15px;border:none;background:none;outline:none;padding:0;height:100%}
 .search input::placeholder{color:#969aa4}.search .primary{font-size:15px;height:100%;width:84px;border-radius:7px}
 kbd{font:14px 'Inter Variable',sans-serif;width:23px;height:23px;border:1px solid #e5e6e9;display:grid;place-content:center;border-radius:5px;color:#9b9da4}
-.hot{margin-top:16px;gap:19px;color:#6b686a;font-size:13px}.hot span{gap:5px;color:#797171}.hot svg{fill:#ff7840;stroke:#ff7840}.hot button:hover,.subtle:hover,.leader:hover{color:var(--orange)}
+.hot{margin-top:16px;gap:6px 19px;flex-wrap:wrap;color:#6b686a;font-size:13px}.hot span{gap:5px;color:#797171}.hot svg{fill:#ff7840;stroke:#ff7840}.hot button:hover,.hot button[aria-pressed=true],.subtle:hover,.leader:hover{color:var(--orange)}
 .art{position:absolute;right:3%;width:39%;height:100%;background:url('./assets/toolbox-branded.webp') center/contain no-repeat;filter:drop-shadow(0 10px 7px #e9622718)}
 .art:before{content:'';position:absolute;bottom:3%;left:29%;width:45%;height:8%;background-color:#cc531438;filter:blur(11px);border-radius:50%;z-index:-1}
 .market{display:grid;grid-template-columns:minmax(0,1fr) 276px;gap:26px;align-items:start;padding-block:27px 64px}
-.collection{min-width:0}.switchbar{justify-content:space-between;gap:10px;margin-bottom:19px}.categories{gap:6px}
+.collection{min-width:0}.switchbar{justify-content:space-between;gap:10px;flex-wrap:wrap;row-gap:10px;margin-bottom:19px}.categories{gap:6px}
 .categories button{display:flex;gap:7px;align-items:center;height:37px;padding:0 14px;white-space:nowrap;font-weight:550;color:#535964;border-radius:7px;font-size:15px}.categories button.active{color:white;background:#24272e}.categories button:not(.active):hover,.icon-btn:hover{background:#edeef1}
-.controls{gap:10px;color:#5c626e}.sort{gap:6px;font-weight:500;white-space:nowrap;height:32px}.sort:hover{color:var(--ink)}.filters{width:28px}
-.filter-form{padding:13px;display:grid;gap:13px;min-width:173px;color:var(--ink)}.filter-form label{display:flex;align-items:center;gap:8px;cursor:pointer}.filter-form input{width:16px;height:16px;margin:0}.filter-form button{background:var(--bg);justify-content:center}
+.controls{gap:7px;color:#5c626e;flex-wrap:wrap;justify-content:flex-start}.sort{gap:5px;font-weight:500;white-space:nowrap;height:32px;font-size:13px}.sort:hover{color:var(--ink)}.filter-select,.filter-check{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);white-space:nowrap}.filter-select select{height:32px;border:1px solid #dfe2e7;border-radius:7px;background:white;padding:0 6px;color:#3f4a5a;font-size:12px;max-width:96px}.filter-check{height:32px;padding:0 8px;border:1px solid #dfe2e7;border-radius:7px;background:white;color:#3f4a5a;font-size:12px;cursor:pointer}.filter-check input{width:14px;height:14px;margin:0;accent-color:var(--orange)}.filter-check.active{background:#fff3ea;border-color:#f3c7ac;color:var(--orange)}
 .view-toggle{gap:1px;padding-left:9px;border-left:1px solid #dedfe3;height:21px}.view-toggle button{width:31px;color:#959ba6}.view-toggle button[aria-pressed=true]{color:var(--orange)}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.cards.list{grid-template-columns:minmax(0,1fr);gap:10px}
 .result-summary{gap:10px;flex-wrap:wrap;margin-bottom:17px;color:var(--muted);font-size:13px}.result-summary button{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere;text-align:left}.result-summary button:not(.accent){padding:5px 8px;background:#eeeff2;border-radius:5px}
 aside{background:white;border:1px solid var(--line);border-radius:8px;padding:0 20px;min-width:0}
 .rail{padding:20px 0}.rail+.rail{border-top:1px solid var(--line);padding-bottom:23px}.rail-title{justify-content:space-between;margin-bottom:14px}.rail-title h2{font-size:17px;display:flex;align-items:center;gap:8px}.cup{color:#ef8c03;fill:#ffcf4f}.subtle{color:var(--muted);font-size:12px;gap:2px}
 .leader{gap:11px;width:100%;height:54px;font-weight:550}.leader img{width:33px;height:33px;border-radius:50%}.leader b{margin-left:auto;color:#5d6571;font-size:14px;font-weight:580}.leader:nth-child(2) b{color:var(--orange)}
-.tag-list{flex-wrap:wrap;gap:9px 7px;padding-top:3px}.tag-list button{background:#f5f6f8;color:#626874;border-radius:5px;font-size:13px;padding:6px 9px}.tag-list button span{color:#9da2ab}.tag-list button:hover{color:var(--orange);background:#fff1e9}
+.tag-list{flex-wrap:wrap;gap:9px 7px;padding-top:3px}.tag-list button{background:#f5f6f8;color:#626874;border-radius:5px;font-size:13px;padding:6px 9px}.tag-list button span{color:#9da2ab}.tag-list button:hover,.tag-list button.active{color:var(--orange);background:#fff1e9}
 @media(max-width:1300px){.market{gap:20px;grid-template-columns:minmax(0,1fr) 252px}.cards{gap:14px}.categories button{padding:0 12px;font-size:14px}.finder{padding-left:4px}.banner{height:232px}aside{padding:0 16px}}
 @media(max-width:1140px){.market{grid-template-columns:minmax(0,1fr) 222px;gap:16px}.categories button{padding:0 9px;gap:4px}.categories{gap:2px}.controls{gap:6px}.leader{gap:8px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.art{right:0}}
+@media(max-width:1200px){.switchbar{flex-wrap:wrap;row-gap:10px}.controls{width:100%;justify-content:flex-start;flex-wrap:wrap}}
 @media(max-width:985px){.market{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:repeat(3,minmax(0,1fr))}aside{display:grid;grid-template-columns:1fr 1fr;gap:36px}.rail+.rail{border:none}h1{font-size:30px}.banner{height:212px}.finder{padding:0}}
 @media(max-width:815px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.search{padding-left:12px;gap:8px;height:50px}kbd{display:none}.search input{font-size:14px}.search .primary{width:66px}.hot{gap:14px}}
 @media(max-width:680px){.switchbar{flex-wrap:wrap;gap:12px;margin-bottom:12px}.controls,.categories{width:100%}.categories{justify-content:space-between}.categories button{height:34px;gap:4px;padding:0 8px;font-size:14px}.categories svg{display:none}.categories button:first-child svg{display:block}.view-toggle{margin-left:auto;border:none}.market{padding-top:18px}.banner{height:196px}.finder{width:100%}h1{font-size:25px;margin:8px 0 20px}.art{height:91px;top:-1px;right:-12px;width:138px}.hot{gap:13px;font-size:12px;margin-top:13px}.search{height:47px}.search input{font-size:13px}aside{display:block}.rail+.rail{border-top:1px solid var(--line)}}

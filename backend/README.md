@@ -53,6 +53,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 | `EASYHUB_MAX_UPLOAD_BYTES` | `10485760` | 附件上限，不要沿用 Demo 的 1 MB |
 | `EASYHUB_LOW_SAMPLE_THRESHOLD` | `5` | 跨部门对标隐藏阈值 |
 | `EASYHUB_SEED_ON_START` | `true` | 空库是否自动播种 |
+| `EASYHUB_DELEGATION_TOKEN_TTL_SECONDS` | `3600` | 应用委托令牌最长有效期，同时不超过应用与 grant 的到期时间 |
+| `EASYHUB_FILE_CHECK_LEVEL` | `BASIC` | 本地格式/完整性检查；生产必须为 `CONTENT` |
 
 ---
 
@@ -147,7 +149,7 @@ POST /api/v1/auth/dev-login
 
 ### 3.2 写操作必须携带 `Idempotency-Key`
 
-除 `/auth/*` 与 `/usage-events`（按 `event_id` 去重）外，所有 `POST / PUT / PATCH / DELETE` 都必须携带：
+除 `/auth/*` 与 `/usage-events`（不套用通用幂等中间件，按事件键与执行键去重）外，所有 `POST / PUT / PATCH / DELETE` 都必须携带：
 
 ```http
 Idempotency-Key: 6b760e63-4d3f-4bf1-9159-005250da2bc5
@@ -182,20 +184,29 @@ X-Assignment-Id: a_zhou_ops
 
 ### 3.5 应用接入
 
-`POST /usage-events` 不接受浏览器会话，使用核准应用的密钥：
+应用接入按“登记 → 授权申请 → 独立审批 → 负责人领取/轮换密钥”执行，不接受浏览器会话代替应用身份：
 
-```http
-POST /api/v1/usage-events
-X-App-Key: eh_demo_app_key_1
-```
+1. `POST /api/v1/applications` 登记名称、用途、所属部门和负责人关系；首次返回 `201`、`status=PENDING`，不返回可用密钥，待批应用没有调用能力。
+2. 应用负责人提交 `POST /api/v1/applications/{id}/grant-requests`，声明 scope、受众、委托方式、期限与用途；待批或退回的申请不影响已有未到期批准范围。`GET /applications/{id}/grant-requests` 可跟踪申请状态、受理方和决定原因。
+3. 具有 `ROOT + app.manage` 权限且独立的审批人（不能是申请人或应用负责人）携带 `X-Assignment-Id` 与申请 `If-Match`，通过 `POST /api/v1/applications/{id}/grants` 批准，或通过 `POST /api/v1/grant-requests/{id}/return` 附理由退回。批准只产生一份不超过申请范围的授权；应用首次获批后才进入 `ACTIVE`。
+4. 应用负责人使用 `If-Match` 调用 `POST /api/v1/applications/{id}/rotate-key` 领取或轮换密钥；密钥只在响应中返回一次，不进入列表、日志或审计快照。
 
-夹具应用 `app_1`（报表自动化，研发部，负责人 `p_he`）的演示密钥即上值，**仅用于本地**。事件按 `(org_id, app_id, event_id)` 与 `(org_id, tool_id, execution_id, type)` 双重去重；冲突返回 `409 EVENT_CONFLICT` / `409 EXECUTION_CONFLICT`。
+开放接口支持 `X-App-Key: <key>` 与 `Authorization: Bearer <key>` 两种凭据传递方式；`POST /usage-events` 仅接受核准应用密钥，不接受浏览器会话。夹具应用 `app_1`（报表自动化，路由器维护部，负责人 `p_he`）是已批准应用，本地演示密钥 `eh_demo_app_key_1`，**仅用于本地**。
+
+- **动作与委托**：`tools.read` 控制检索、详情与版本；`tools.download` 仅适用于通过检查的文件版本；`tools.open_link` 仅适用于 HTTPS 外链版本。委托由已登录的在职员工调用 `POST /api/v1/applications/{id}/delegation-tokens`（请求体 `{"grant_id":"..."}`）为本人签发委托令牌，仅当应用有效、绑定 grant 为 `USER` 模式、未失效且本人主属部门在受众内时成功。响应 `201` 一次性返回 `ehd_` 前缀令牌、`delegation_id` 与 `expires_at`，设置 `Cache-Control: no-store`、`Pragma: no-cache`；服务端只存 SHA-256 摘要，不保存明文，审计与列表均不呈现令牌。客户端随后以 `X-Delegation-Token: <token>` 标识委托使用者；非开发模式发送裸 `X-Delegated-Person` 返回 `403 DELEGATION_TOKEN_REQUIRED`，开发/测试模式保留该头仅用于本地兼容。令牌绑定单一 grant，不能借用同一应用的其他更宽 grant；每次调用和下载兑换都重新校验令牌期限/撤销、人员状态与主属、应用状态/期限、绑定 grant 的状态/期限/受众及所需 scope。最终范围取“应用获准动作 ∩ 绑定 grant 受众 ∩ 资源受众 ∩ 委托用户资格”。
+- **REST 一致性**：根路径 `GET /tools`、`GET /tools/{id}`、`GET /tools/{id}/versions`、`POST /tools/{id}/downloads`、`POST /tools/{id}/link-opens` 与兼容路径 `/api/v1/applications/{id}/tools...` 行为一致。`q,kind,owner_dept_id,domain_id,author_id,tag,min_rating,limited_only,sort,cursor,limit`、默认排序、分页与选版语义一致；`limit` 默认 20、最多 100，游标绑定主体、查询、排序、授权与可见集修订和数据时点，授权或可见集变化后旧游标返回 `422 INVALID_CURSOR`。
+- **下载与选版**：指定版本申请返回 `version_id,content_path,expires_at,size_bytes,sha256`。`GET /api/v1/downloads/{id}/content` 重新判定应用、grant、委托、版本、受众与状态并校验附件摘要；内容响应提供 `X-Content-Size`、`X-Content-Sha256` 与 `X-Download-Id`，客户端必须校验长度与 SHA-256，任一不一致不得作为可用文件交付或使用。下载申请只产生短时引用，不增加成功使用次数；外链仅记录 `LINK_OPEN`，不产生二进制或下载引用；引用过期返回 `410 DOWNLOAD_EXPIRED`。
+- **MCP**：`POST /mcp`（根路径，不是 `/api/v1`）支持 `initialize` 初始化协商、`tools/list`、`tools/call`，不依赖网页会话。`tools/list` 仅列当前主体获准的 7 个工具：`search_tools`、`get_tool_detail`、`list_tool_versions`、`get_download_link`、`list_departments`、`get_rankings`、`get_statistics`；每次调用重新判定授权，委托时取应用受众与有效用户资格交集。`search_tools` 的筛选、排序与分页语义与 REST 一致，`list_tool_versions` 与 REST 采用同一选版可见规则。未知参数、缺失必填、类型/枚举/范围错误返回业务拒绝：JSON-RPC `result.isError=true`、业务码与 `request_id`，并带 `X-MCP-Business-Error: 1`；协议错误另以 JSON-RPC `error` 返回。
+- **使用事件**：`POST /api/v1/usage-events` 载荷仅含必要业务字段，人工使用者从已核验的委托关联推导，载荷自报身份无效。事件键为 `(org_id, app_id, event_id)`：同内容重试返回 `200 duplicate=true` 与相同 `fact_id`，同键改动内容返回 `409 EVENT_CONFLICT` 并持久化待核查记录。跨来源执行键为 `(org_id, tool_id, execution_id)`，**不以 `type` 拆成两笔**；人员、版本、类型、时间或归属不一致返回 `409 EXECUTION_CONFLICT` 并持久化待核查，内容一致的重复投递返回 `200 duplicate=true`。人工 `USE_SUCCEEDED` 必须具备可核实执行、版本与委托；无人值守 `AUTOMATION_RUN` 单列到应用与部门自动化，不计人工人数、覆盖、人工榜或积分。超过 7 天、未来超过 5 分钟或身份/历史归属无法核实的记录返回 `202 pending_review`，不直接计分；通过 `GET /usage-exceptions` 与 `POST /usage-exceptions/{id}/resolve` 核查，接受只生效一次、拒绝不加分，均保留审计。
+- **一次性凭据与幂等边界**：`rotate-key` 的 `api_key` 与 `delegation-tokens` 的 `token` 只在校验通过的首次响应中返回；幂等记录会移除敏感字段并标记 `_secret_delivered_once=true`。同一 `Idempotency-Key` 重放不再返回明文，而是 `409 IDEMPOTENCY_SECRET_NOT_REPLAYED`；需要重新签发时必须使用新的幂等键。幂等记录还会绑定页面任职（`X-Assignment-Id`）、查询串、请求体及应用请求中的委托身份，避免不同使用者串用响应。委托下载引用在兑换内容时必须携带与 `downloads.delegation_id` 及 `person_id` 一致的同一令牌，缺失、错绑或冒用均拒绝。
+- **即时失效**：应用暂停/撤销/过期、grant 撤销/过期或委托令牌过期、人员停用/失去主属后，后续调用与既有下载引用立即重新判定并拒绝；引用过期返回 `410 DOWNLOAD_EXPIRED`，应用或授权失效返回对应 `APP_DISABLED`、`APP_EXPIRED`、`DELEGATION_TOKEN_REQUIRED`、`DELEGATION_INVALID`、`DELEGATION_EXPIRED`、`DELEGATION_GRANT_INVALID`、`DELEGATE_MISMATCH`、`DELEGATE_INACTIVE`、`APP_DOWNLOAD_FORBIDDEN`、`OUT_OF_AUDIENCE` 等业务码。
+- **旧数据迁移**：升级先按事件键/执行键生成冲突清单，冲突事实转为待核查并保留原键快照，不静默合并或删除历史事实、账本与冲销；降级恢复迁移前事件键与状态。
 
 ---
 
 ## 4. 已实现接口
 
-`/api/v1` 下 79 条路径，全部出现在 OpenAPI 中。按《前端接口文档》章节：
+`/api/v1` 下 90 条路径（另有根路径 `/mcp`），全部出现在 OpenAPI 中。按《前端接口文档》章节：
 
 | 文档章节 | 接口 |
 |---|---|
@@ -209,7 +220,9 @@ X-App-Key: eh_demo_app_key_1
 | §9 排行与积分 | `GET /rankings`（`entity=tool/person/department`）、`GET /score-rules/{version}` |
 | §10 组织与调岗 | `GET/POST /departments`、`PATCH /departments/{id}`、`GET /departments/{id}/members`、`GET /assignments`、`POST /departments/{id}/move-preview`、`/move`、`/deactivate`、`POST /memberships`、`POST /memberships/{id}/transfer-preview`、`/transfer` |
 | §11 角色与审计 | `GET/POST /roles`、`GET /roles/{id}/rename-impact`、`PATCH /roles/{id}/display-name`、`POST /roles/{id}/clone`、`PUT /roles/{id}/policy`、`POST /roles/{id}/disable`、`POST /assignments`、`POST /assignments/{id}/revoke`、`GET /audits` |
-| §12 开放接入 | `POST /usage-events`、`GET /meta`、`POST /mcp`（根路径，不是 `/api/v1`） |
+| §12 开放应用 | `GET/POST /applications`、`GET /applications/{id}`、`GET/POST /applications/{id}/grant-requests`、`POST /grant-requests/{id}/return`、`GET/POST /applications/{id}/grants`、`POST /grants/{id}/revoke`、`POST /applications/{id}/pause`、`/resume`、`/revoke`、`/rotate-key`、`/delegation-tokens`、`GET /applications/{id}/requests` |
+| §12 应用兼容目录 | `GET /applications/{id}/tools`、`GET /applications/{id}/tools/{tool_id}`、`/versions`、`POST .../downloads`、`POST .../link-opens`；根路径 `GET /tools`、`GET /tools/{id}`、`/versions`、`POST /tools/{id}/downloads`、`POST /tools/{id}/link-opens` 带应用密钥时复用同一授权链路 |
+| §12 开放接入 | `POST /usage-events`、`GET /usage-exceptions`、`POST /usage-exceptions/{id}/resolve`、`GET /meta`、`POST /mcp`（根路径，不是 `/api/v1`） |
 
 `GET /meta` 返回前端需要的类型、模板、权限键、上传策略与字段长度约束，避免把客户端限制当成正式契约。
 
@@ -220,8 +233,8 @@ X-App-Key: eh_demo_app_key_1
 - **受众可见性**：`OWNER_ONLY` 仅资产部门直接成员；`OWNER_TREE` 资产部门及下级；`SELECTED` 资产部门 + 指定部门（不含其下级）；`ORG` 全组织。所有列表、详情、版本、下载、浏览、分面、榜单都先按当前身份过滤再分页/统计。
 - **审核范围**：按受众集合求最近公共祖先；审核人必须有 `release.review` 且一条任职覆盖全部拟分发范围；排除创建者、提交者、当前维护人；找不到时审批任务为 `UNASSIGNED`。
 - **发布**：草稿仅本人（维护人）可见；来源 FILE/URL 互斥；附件必须通过检查；`semver` 三段递增且同工具唯一；提交必须使用未过期的预览凭据；主属变化必须重新预览并确认归属。
-- **下载**：申请只产生短时引用，不计下载；`GET /downloads/{id}/content` 成功传输后才写入 `DOWNLOAD_COMPLETED`，同一分发会话只计一次；过期 `410 DOWNLOAD_EXPIRED`，工具下架/归档使未兑换引用失效。
-- **评价与收藏**：一人一工具一条有效评价；跨版本不新增样本；4/5 星才给好评分，降星或撤销按原账冲销；收藏是目标状态幂等，取消时反向记账；作者/当前维护人不能自评或自收藏。
+- **下载与分发**：申请只产生短时引用，不增加成功使用次数，不写入 `DOWNLOAD_COMPLETED`；`GET /downloads/{id}/content` 重新判定应用、grant、委托、版本、受众与状态并校验附件摘要，响应提供 `size_bytes`/`sha256`（内容响应为 `X-Content-Size`/`X-Content-Sha256`），客户端校验长度与 SHA-256，不一致不得交付；成功传输后同一分发会话只计一次 `DOWNLOAD_COMPLETED`。外链仅记录 `LINK_OPEN`，不产生二进制与下载引用；过期返回 `410 DOWNLOAD_EXPIRED`，暂停/撤销/过期、受众变更、委托失效或工具下架/归档使既有引用立即失效。
+- **评价与收藏**：一人一工具一条有效评价；跨版本改评只迁移体验版本、不新增样本；4/5 星才给好评分，降星或撤销按原账冲销；收藏是目标状态幂等，取消时反向记账；作者/当前维护人不能自评或自收藏。`GET /tools/{id}/reviews?version_id=...` 仅过滤列表与版本均值，另返回工具级 `my_review_any_version`、`my_review_tool_state`、`my_review_tool_etag` 与 `my_review_tool_version_id`，使跨版本编辑和 412 冲突后重提不丢失当前评价修订。
 - **积分 `v1`**：首发 +20（终身一次）；首次有效使用 +1（每工具/每人，非作者且非当时维护人）；有效收藏 +2；4/5 星好评 +3。冲销记在动作发生期间，保留原受益人、部门与原因；账本带 `rule_version` 与 `reversal_of`。
 - **事件口径**：使用事实同时保存事件时点的提供方部门与消费方部门快照；订阅类指标不把提供方与消费方次数相加；父部门按人员 ID 重新去重；迟到超过 7 天进入 `pending_review`，不直接计分。
 - **角色改名**：只改显示名、比较键、修订与审计；`role_id`、权限、模板、任职和范围不变；NFKC + 空白压缩 + 大小写折叠后组织内唯一（停用角色参与）；历史审计使用事件时名称。
@@ -241,7 +254,7 @@ python -m pytest
 python scripts\smoke_flow.py
 ```
 
-当前 **78 个 pytest** 用例，覆盖：
+当前 pytest 用例覆盖：
 
 - 预置账号密码登录（含错误密码/无注册入口/非 dev 模式可用）与全角色/全部门夹具覆盖
 - 部门树权限层级：部长完整权限包、子部门部长本部门及下级范围、全局配置仅 ROOT、角色/驾驶舱/调岗/应用管理/工具移交越权校验
@@ -253,7 +266,8 @@ python scripts\smoke_flow.py
 - 自审排除、幂等重放/冲突、归档下架、附件类型
 - 角色改名校验/并发/审计、部门创建/移动/停用依赖、调岗逐项处理、最后管理路径保护
 - 七类驾驶舱、方向切换、低样本隐藏、统计分子分母、OpenAPI
-- 用量事件双重去重、受众拒绝、迟到待核查、首次使用计分、MCP 初始化/列表/调用/拒绝
+- 用量事件按来源事件键与跨来源执行键去重、`EVENT_CONFLICT`/`EXECUTION_CONFLICT` 持久化核查、受众拒绝、延迟/未来超窗与身份待核查、人工/自动化隔离、首次使用计分、核查审计与旧数据迁移冲突清单
+- 应用登记→授权申请→独立审批/退回→负责人领密钥/轮换、暂停/恢复/撤销；REST 根路径与兼容路径、MCP 检索分页、委托交集、下载长度/SHA-256/外链校验及即时撤回
 - 移交双方确认后审批生效
 - 非法时间字符串、审计 `from` 参数等边界返回 422，不返回 500
 
@@ -261,10 +275,11 @@ python scripts\smoke_flow.py
 
 ### 6.1 浏览器验收（Playwright）
 
-前端 Vue 仍是本机 Demo、尚未接 HTTP，所以后端当前的真实浏览器界面是 Swagger UI。Playwright 通过 `Try it out → 填表 → Execute` 真实点击每个操作，并在浏览器请求层注入 `Idempotency-Key`、`X-Assignment-Id`、`If-Match`，模拟前端请求层。
+API 模式前端通过 `backend/e2e/rectification_e2e.py` 驱动真实 FastAPI + Vite 页面，覆盖视角切换、集市筛选、驾驶舱口径与核查、评价/版本联动、发布与审批、移交、系统管理、应用与统计面板以及 1024 桌面布局；后端接口另由 Swagger UI Playwright 覆盖。
 
 ```powershell
 cd backend
+python -m e2e.rectification_e2e        # Vue API 构建真实页面验收
 python -m e2e.run_e2e                 # 全量：32 个用例、170 次真实执行
 python -m e2e.run_e2e CAT DASH        # 只跑集市/驾驶舱能力子集
 ```
@@ -302,11 +317,14 @@ python scripts\load_test.py --db-url "mysql+pymysql://user:pass@47.100.94.128:33
 
 ### 6.3 开放平台应用（ApplicationGrant）
 
-- `POST /applications` 登记应用，**API key 只在创建/轮换时返回一次**；`POST /applications/{id}/rotate-key` 轮换。
-- `POST /applications/{id}/grants` 授权 scope（`tools.read`/`tools.download`/`usage.write`/`statistics.read`）与受众；`POST /grants/{id}/revoke` 撤销。
-- 应用侧调用带 `X-App-Key`：`GET /applications/{id}/tools`、详情、版本、`POST .../downloads`；下载内容可带 `X-App-Key`，委托用户用 `X-Delegated-Person`。
-- 每次应用请求写入 `AppRequestLog`；应用工作台展示请求数/成功率/P95，不再返回 `not_connected`。
-- 这些接口由 `tests/test_applications.py` 覆盖（创建/轮换/授权/撤销/列表/详情/版本/下载/日志/指标）。
+- `POST /applications` 登记后为 `PENDING`，不返回可用密钥、无调用能力；`POST /applications/{id}/grant-requests` 提交 scope、受众、委托方式、期限与用途，`GET /applications/{id}/grant-requests` 跟踪申请与退因。
+- 独立审批人必须具有 `ROOT + app.manage` 权限且不能是申请人或应用负责人，凭 `X-Assignment-Id` 与 `If-Match` 通过 `POST /applications/{id}/grants` 批准或 `POST /grant-requests/{id}/return` 附理由退回；批准只生成一份不超申请范围的 grant，首次批准后应用才 `ACTIVE`。
+- scope 支持 `tools.read`、`tools.download`、`tools.open_link`、`departments.read`、`rankings.read`、`statistics.read`、`usage.write`；`GET /applications/{id}/grants`、`POST /grants/{id}/revoke`、`POST /applications/{id}/pause`、`/resume`、`/revoke` 管理生命周期，恢复不会复活已撤销 grant。
+- `POST /applications/{id}/rotate-key` 由应用负责人凭 `If-Match` 领取或轮换密钥，密钥只返回一次。调用支持 `X-App-Key` 与 `Authorization: Bearer`；根路径 `/api/v1/tools...` 和兼容路径 `/api/v1/applications/{id}/tools...` 共用授权、委托、筛选、分页、选版与分发规则。委托使用者由本人在 `POST /applications/{id}/delegation-tokens` 领取一次性返回的 `X-Delegation-Token`；除本地开发兼容外不接受裸 `X-Delegated-Person`，每次调用重新校验绑定 grant、人员任职、应用与资源受众。两个接口的一次性凭据均不进入幂等重放，重放返回 `409 IDEMPOTENCY_SECRET_NOT_REPLAYED`。
+- 详情与版本逐项返回 `tools.download`（文件可分发）或 `tools.open_link`（HTTPS 外链）；`POST .../downloads` 返回 `version_id,content_path,expires_at,size_bytes,sha256`，内容下载重新校验应用、grant、委托、版本、受众、状态与摘要，客户端校验长度与 SHA-256；外链仅记 `LINK_OPEN`，无二进制或下载引用。下载申请不增加成功使用次数。
+- `POST /mcp` 支持 `initialize`、`tools/list`、`tools/call` 与 7 个获准只读工具；应用密钥无需网页会话，委托按有效用户资格取交集，`search_tools` 与 REST 共享查询/排序/分页语义，未知、缺失或类型错误参数返回业务拒绝。
+- 错误码覆盖 `401 APP_UNAUTHENTICATED`，`403 APP_DISABLED`、`APPLICATION_NOT_APPROVED`、`APP_EXPIRED`、`OUT_OF_AUDIENCE`、`DELEGATION_TOKEN_REQUIRED`、`DELEGATION_INVALID`、`DELEGATION_EXPIRED`、`DELEGATION_GRANT_INVALID`、`DELEGATE_MISMATCH`、`DELEGATE_INACTIVE`、`APP_DOWNLOAD_FORBIDDEN`、`APP_LINK_FORBIDDEN`、`SCOPE_DENIED`，`409 APPLICATION_PAUSED`、`NOT_A_FILE`、`NOT_A_LINK`、`EVENT_CONFLICT`、`EXECUTION_CONFLICT`、`IDEMPOTENCY_SECRET_NOT_REPLAYED`，以及 `410 DOWNLOAD_EXPIRED`。
+- 回归覆盖：`tests/test_applications.py`、`tests/test_realignment_interop.py`、`tests/test_realignment_delegation.py` 覆盖登记/审批/轮换/暂停恢复撤销、真实委托令牌签发与一次性交付、非开发模式拒绝裸身份头、窄授权不能借用宽 grant、REST 与 MCP ID/分页/委托交集、外链、下载重验与参数拒绝；`tests/test_realignment_usage.py`、`tests/test_realignment_legacy_migration_api.py` 覆盖事件/执行冲突、待核查接受/拒绝审计与旧数据迁移冲突收口；`tests/test_realignment_contributions_visibility.py` 覆盖本人流水失去工具可见性后的脱敏；`tests/test_usage_mcp.py` 覆盖基础回传与 MCP。
 
 ---
 
@@ -337,11 +355,11 @@ backend/
 │  │  ├─ preview.py       # 预览凭据
 │  │  ├─ toolstats.py     # 批量卡片统计
 │  │  └─ ...              # 审计、通知、分页、前置条件、校验
-│  └─ routers/            # auth/me/tools/downloads/domains/org/roles/
+│  └─ routers/            # auth/me/tools/downloads/applications/domains/org/roles/
 │                         # audits/publishing/approvals/dashboards/
 │                         # rankings/statistics/usage/mcp
 ├─ scripts/               # smoke_flow.py、seed_scale.py、load_test.py、export_openapi.py
-├─ tests/                 # pytest（65 个用例）
+├─ tests/                 # pytest 用例
 ├─ e2e/                   # Playwright 浏览器验收与报告
 │  ├─ cases.py            # 32 个能力用例
 │  ├─ driver.py           # Swagger UI 点击/断言/下载校验
@@ -372,12 +390,12 @@ backend/
 
 1. **身份与安全**：本地 `dev-login` / `X-Dev-Person` 只是联调便利；生产应关闭 `EASYHUB_DEV_MODE`，由同源网关完成 SSO、CSRF、会话轮换和可信下载域校验。
 2. **文件检查**：当前按扩展名、大小、非空和 SHA-256 同步判定为 `PASSED`，没有真实杀毒/沙箱扫描。生产必须接入隔离扫描、超时重试和失败替换流程。
-3. **数据库**：本地仍可用 SQLite；生产必须 MySQL 8。已提供 Alembic、连接池、行锁、`ScoreCause` 唯一因果、复合索引；但并非所有写路径都改成了条件 UPDATE，超高频同对象写仍需在目标库做并发压测。
+3. **数据库**：本地仍可用 SQLite；生产必须 MySQL 8。已提供 Alembic、连接池、行锁、`ScoreCause` 唯一因果、复合索引；但并非所有写路径都改成了条件 UPDATE，仍需在目标 MySQL 8 + Redis 环境执行实际迁移、集成测试与并发压测。
 4. **多实例与队列**：幂等占位、行锁已可跨 worker 生效；Redis 已接共享缓存和全局失效。限流仍是每进程内存，通知/搜索索引/统计投影尚未拆成 outbox/后台消费者。
-5. **应用工作台/请求日志**：`ApplicationGrant`、应用密钥轮换、授权/撤销、应用侧工具浏览/版本/下载、`AppRequestLog` 已实现；应用工作台的请求量/成功率/P95 已接日志。仍缺配额/限流、委托用户全链路、应用请求异常队列。
-6. **MCP**：实现了 `initialize`、`tools/list`、`tools/call` 与 7 个只读工具，但没有完整的会话管理、SSE/Streamable 分块、协议版本协商细分；鉴权沿用浏览器会话，生产需增加应用密钥 + 委托用户与能力范围校验。
+5. **应用工作台/请求日志**：`Application`、授权申请与独立审批、密钥轮换、暂停/恢复/撤销、委托用户、根路径/兼容目录与下载重验、`AppRequestLog` 已实现；应用工作台请求量/成功率/P95 已接日志。仍缺配额/限流、应用请求异常队列与真实外部客户端 UAT。
+6. **MCP**：已实现 `initialize` 协议版本协商（`2025-03-26` / `2024-11-05`）、`tools/list`、`tools/call`、7 个只读工具及浏览器会话/应用密钥双鉴权，应用委托与能力范围逐次重验；仍缺完整会话管理、SSE/Streamable 分块与外部客户端兼容性 UAT。
 7. **前端已完成 API 模式接线**：登录、驾驶舱（七类模板）、集市、详情、收藏、评价、下载、发布全流程、草稿箱/退回重提、我的空间、通知、排行榜、审核中心、系统管理（部门树/成员/新增子部门）均已接通。
-8. **未覆盖的预留能力**：前端应用管理页、CLI/Webhook、月度封账、多人贡献分配等属 P1/P2，不在本轮。
+8. **其他预留能力**：CLI/Webhook、月度封账、多人贡献分配等属 P1/P2，不在本轮；应用管理页与统计/榜单筛选已接通。
 9. **指标细节**：当前为试点口径；组织时区、近 N 天是否含当天、迟到窗口、低样本阈值、积分版本已集中到配置/常量，待业务签字后固化。
 
 ### 8.1 生产部署（Windows 原生）

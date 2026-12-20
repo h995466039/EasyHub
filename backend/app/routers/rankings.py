@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from ..config import Settings
@@ -19,10 +19,19 @@ from ..models import (
     UsageFact,
 )
 from ..serializers import brief_department, brief_domain, brief_person
-from ..services import access, catalog, metrics_sql, orgtree, pagination, toolstats
-from ..services.cache import cache_get, cache_set
+from ..services import (
+    access,
+    catalog,
+    metrics,
+    metrics_scope,
+    metrics_sql,
+    orgtree,
+    pagination,
+    toolstats,
+)
+from ..services.cache import cache_cleanup, cache_get, cache_set
 from ..serializers import person_primary_department_map
-from ..timeutil import iso, now_utc, period_bounds
+from ..timeutil import iso, now_utc, report_period_bounds
 from ..constants import METRIC_DEFINITIONS
 
 router = APIRouter(prefix="/rankings", tags=["rankings"])
@@ -34,6 +43,53 @@ ENTITY_METRICS = {
 }
 
 EVENT_METRICS = {"active_users", "downloads", "coverage", "effective_runs", "per_capita"}
+TREND_METRICS = set(METRIC_DEFINITIONS) | {"updated_at"}
+TREND_METRIC_UNITS = {
+    "effective_runs": "次",
+    "active_users": "人",
+    "adopted_tools": "件",
+    "coverage": "ratio",
+    "cross_dept_rate": "ratio",
+    "review_count": "人",
+    "rating_avg": "星",
+    "contribution": "分",
+    "per_capita": "分/人",
+    "downloads": "次",
+    "downloaders": "人",
+    "link_opens": "次",
+    "first_releases": "件",
+    "app_requests": "次",
+    "success_rate": "ratio",
+    "p95_ms": "ms",
+    "stats_delay_minutes": "分钟",
+    "queue_depth": "项",
+    "service_status": "ratio",
+    "tracked_tools": "件",
+    "favorites": "个",
+    "reviews_given": "条",
+    "active_days": "天",
+    "automation_runs": "次",
+    "updated_at": "timestamp",
+}
+
+
+def _trend_meta(metric_id: str, *, basis: str) -> dict:
+    if metric_id == "updated_at":
+        definition = {
+            "label": "最近更新",
+            "source": "工具登记表",
+            "deduplication": "按工具 ID 取最新更新时间",
+        }
+    else:
+        definition = METRIC_DEFINITIONS[metric_id]
+    return {
+        "key": metric_id,
+        "label": definition["label"],
+        "unit": TREND_METRIC_UNITS.get(metric_id, ""),
+        "basis": basis,
+        "source": definition.get("source"),
+        "deduplication": definition.get("deduplication"),
+    }
 
 
 def _assign_ranks(values: list[float]) -> list[int]:
@@ -44,32 +100,58 @@ def _assign_ranks(values: list[float]) -> list[int]:
 
 
 @router.get("")
+@cache_cleanup
 def get_rankings(
     request: Request,
     entity: str = Query("tool", pattern="^(tool|person|department)$"),
     metric: str = "contribution",
+    trend_metric: str | None = None,
     from_: str | None = Query(None, alias="from"),
     to: str | None = None,
     department_id: str | None = None,
     domain_id: str | None = None,
     direction: str | None = Query(None, pattern="^(provider|consumer)$"),
-    period_mode: str = Query("current", pattern="^(current|period)$"),
+    period_mode: str = Query(
+        "current",
+        pattern="^(current|period|natural_week|natural_month|natural_quarter|natural_year|custom)$",
+    ),
     cursor: str | None = None,
     limit: int | None = 20,
     db: OrmSession = Depends(get_db),
     person: Person = Depends(get_current_person),
     settings: Settings = Depends(get_settings),
 ):
-    assignment = access.require_permission(
-        db,
-        person,
-        "rankings.read",
-        assignment_id=request.headers.get("X-Assignment-Id"),
+    scope_context = getattr(request.state, "mcp_scope_context", None)
+    is_app_scope = bool(scope_context and scope_context.get("resource") == "rankings")
+    scope_fingerprint = (
+        {
+            "app_scope": True,
+            "scope_ids": sorted(scope_context.get("scope_ids") or []),
+            "tool_ids": sorted(scope_context.get("tool_ids") or []),
+            "label": scope_context.get("label"),
+        }
+        if is_app_scope
+        else {"app_scope": False}
     )
+    if is_app_scope:
+        assignment = scope_context["assignment"]
+    else:
+        assignment = access.require_permission(
+            db,
+            person,
+            "rankings.read",
+            assignment_id=request.headers.get("X-Assignment-Id"),
+        )
     if metric not in ENTITY_METRICS.get(entity, set()):
         raise invalid(
             f"{entity} 不支持指标 {metric}。",
             [{"path": "metric", "message": "请选择已定义的指标"}],
+        )
+    trend_metric_key = (trend_metric or metric).strip()
+    if trend_metric_key not in TREND_METRICS:
+        raise invalid(
+            "未知趋势指标。",
+            [{"path": "trend_metric", "message": "请选择已定义的趋势指标"}],
         )
     effective_direction = direction
     if entity == "department":
@@ -83,12 +165,20 @@ def get_rankings(
                 "该部门指标只适用于对应方向。",
                 [{"path": "direction", "message": f"{metric} 仅支持 {expected} 方向"}],
             )
+    elif effective_direction is not None and effective_direction != "provider":
+        raise invalid(
+            "该榜单只支持提供方向口径。",
+            [{"path": "direction", "message": "仅支持 provider"}],
+        )
+    else:
+        effective_direction = "provider"
     cache_key = (
         "rankings",
         person.id,
         assignment.id,
         entity,
         metric,
+        trend_metric_key,
         from_,
         to,
         department_id,
@@ -97,50 +187,117 @@ def get_rankings(
         period_mode,
         cursor,
         limit,
+        tuple(sorted((scope_context.get("tool_ids") or []) if is_app_scope else [])),
+        tuple(sorted((scope_context.get("scope_ids") or []) if is_app_scope else [])),
     )
     cached_payload = cache_get(request.app, cache_key)
     if cached_payload is not None:
         return cached_payload
     needs_period = (
-        period_mode == "period"
+        period_mode != "current"
         or metric in EVENT_METRICS
         or (entity == "department" and metric in {"per_capita", "coverage", "active_users"})
     )
-    try:
-        start, end = period_bounds(from_, to, settings.time_zone, default_days=30)
-    except ValueError as exc:
-        raise invalid(str(exc)) from exc
-    if not needs_period:
-        start = None  # type: ignore[assignment]
-        end = None  # type: ignore[assignment]
+    if needs_period:
+        effective_period_mode = (
+            "period" if period_mode == "current" else period_mode
+        )
+        try:
+            start, end = report_period_bounds(
+                effective_period_mode,
+                from_,
+                to,
+                settings.time_zone,
+                default_days=30,
+            )
+        except ValueError as exc:
+            raise invalid(str(exc)) from exc
+    else:
+        effective_period_mode = "current"
+        start = None
+        end = None
 
     departments = orgtree.all_departments(db, person.org_id)
     scope_ids: set[str] | None = None
-    assignment_scope = access.assignment_scope_departments(db, assignment, departments)
+    assignment_scope = (
+        set(scope_context.get("scope_ids") or [])
+        if is_app_scope
+        else access.assignment_scope_departments(db, assignment, departments)
+    )
     if department_id:
         department = db.get(Department, department_id)
         if department is None or department.org_id != person.org_id:
             raise invalid("部门不存在。")
-        if not access.assignment_covers_department(db, assignment, department.id, departments):
+        if is_app_scope:
+            if department.id not in assignment_scope:
+                raise forbidden("该部门不在当前应用授权范围内。", "OUT_OF_SCOPE")
+        elif not access.assignment_covers_department(db, assignment, department.id, departments):
             raise forbidden("该部门不在当前任职范围内。", "OUT_OF_SCOPE")
-        scope_ids = orgtree.subtree_ids(departments, department.id)
+        scope_ids = orgtree.subtree_ids(departments, department.id) & assignment_scope
     elif entity == "department":
         scope_ids = assignment_scope
+    elif is_app_scope:
+        scope_ids = assignment_scope
 
-    visible_tools = catalog.visible_listed(db, person)
     if domain_id:
-        visible_tools = [tool for tool in visible_tools if tool.domain_id == domain_id]
-    if scope_ids is not None:
-        visible_tools = [tool for tool in visible_tools if tool.owner_dept_id in scope_ids]
-    tool_ids = {tool.id for tool in visible_tools}
-    tool_map = {tool.id: tool for tool in visible_tools}
+        domain = db.get(Domain, domain_id)
+        if domain is None or domain.org_id != person.org_id:
+            raise invalid(
+                "领域不存在。",
+                [{"path": "domain_id", "message": "请选择本组织的有效领域"}],
+            )
+    if entity == "department":
+        # Department boards are management-history views. They aggregate
+        # event-time snapshots across the authorized scope instead of being
+        # truncated by what the manager can currently open as a reader.
+        candidate_tools = list(
+            db.scalars(
+                select(Tool).where(Tool.org_id == person.org_id)
+            ).all()
+        )
+        if is_app_scope:
+            allowed_tools = set(scope_context.get("tool_ids") or [])
+            candidate_tools = [
+                tool for tool in candidate_tools if tool.id in allowed_tools
+            ]
+        population = "managed_history"
+    elif is_app_scope:
+        allowed_tools = set(scope_context.get("tool_ids") or [])
+        candidate_tools = [
+            tool
+            for tool in db.scalars(
+                select(Tool).where(Tool.org_id == person.org_id)
+            ).all()
+            if tool.id in allowed_tools
+        ]
+        population = "visible_listed"
+    else:
+        candidate_tools = catalog.visible_listed(db, person)
+        population = "visible_listed"
+    if domain_id:
+        candidate_tools = [
+            tool for tool in candidate_tools if tool.domain_id == domain_id
+        ]
+    # Public rankings stay on the visible listed set. Management department
+    # rankings intentionally do not truncate by the viewer's own tool access.
+    if (
+        not is_app_scope
+        and entity != "department"
+        and scope_ids is not None
+        and not (entity == "department" and effective_direction == "consumer")
+    ):
+        candidate_tools = [
+            tool for tool in candidate_tools if tool.owner_dept_id in scope_ids
+        ]
+    tool_ids = {tool.id for tool in candidate_tools}
+    tool_map = {tool.id: tool for tool in candidate_tools}
 
     if entity == "tool":
         items = _rank_tools(
             db,
             person,
             metric,
-            visible_tools,
+            candidate_tools,
             tool_ids,
             start,
             end,
@@ -149,7 +306,15 @@ def get_rankings(
         )
     elif entity == "person":
         items = _rank_people(
-            db, person, metric, tool_ids, tool_map, start, end, settings
+            db,
+            person,
+            metric,
+            tool_ids,
+            tool_map,
+            start,
+            end,
+            settings,
+            scope_ids=scope_ids,
         )
     else:
         items = _rank_departments(
@@ -168,14 +333,17 @@ def get_rankings(
         kind="rankings",
         entity=entity,
         metric=metric,
+        trend_metric=trend_metric_key,
         from_=from_,
         to=to,
         department_id=department_id,
         domain_id=domain_id,
         direction=direction,
         period_mode=period_mode,
+        effective_period_mode=effective_period_mode,
         person=person.id,
         assignment=assignment.id,
+        scope=scope_fingerprint,
     )
     window, next_cursor = pagination.paginate(items, cursor, fp, limit)
     payload = {
@@ -184,17 +352,37 @@ def get_rankings(
         "total": len(items),
         "entity": entity,
         "metric": metric,
+        "trend_metric": trend_metric_key,
+        "trend_meta": _trend_meta(
+            trend_metric_key,
+            basis="current" if effective_period_mode == "current" else "period",
+        ),
         "from": iso(start, settings.time_zone) if start else None,
         "to": iso(end, settings.time_zone) if end else None,
         "time_zone": settings.time_zone,
         "as_of": iso(now_utc(), settings.time_zone),
         "rule_version": "v1",
+        "population": population,
+        "period_mode": effective_period_mode,
+        "breakdown_status": (
+            "suppressed"
+            if items and all(item.get("data_status") == "suppressed" for item in items)
+            else (
+                "partial"
+                if any(item.get("data_status") == "suppressed" for item in items)
+                else "complete"
+            )
+        ),
         "data_status": "ok",
         "direction": effective_direction,
         "scope": {
             "kind": assignment.scope_kind,
             "id": assignment.scope_id,
-            "label": access.scope_label(db, assignment),
+            "label": (
+                scope_context.get("label") or "应用授权范围"
+                if is_app_scope
+                else access.scope_label(db, assignment)
+            ),
         },
         "definition": METRIC_DEFINITIONS.get(metric),
     }
@@ -213,9 +401,44 @@ def _rank_tools(
     scope_ids: set[str] | None,
     settings: Settings,
 ) -> list[dict]:
-    stats = toolstats.stats_for(db, list(tool_ids))
-    scores = toolstats.scores_for(db, list(tool_ids))
-    exact = toolstats.rating_exact(db, list(tool_ids))
+    fields = {"reviews"}
+    if metric == "favorites":
+        fields.add("favorites")
+    if metric == "downloads" and start is None:
+        fields.add("downloads")
+    stats = toolstats.stats_for(db, list(tool_ids), fields=fields)
+    scores = (
+        toolstats.scores_for(db, list(tool_ids))
+        if metric == "contribution" and start is None
+        else {}
+    )
+    exact = (
+        toolstats.rating_exact(db, list(tool_ids))
+        if metric == "rating_avg"
+        else {}
+    )
+    domain_ids = {tool.domain_id for tool in tools if tool.domain_id}
+    domain_map = (
+        {
+            row.id: row
+            for row in db.scalars(
+                select(Domain).where(Domain.id.in_(domain_ids))
+            ).all()
+        }
+        if domain_ids
+        else {}
+    )
+    owner_dept_ids = {tool.owner_dept_id for tool in tools if tool.owner_dept_id}
+    department_map = (
+        {
+            row.id: row
+            for row in db.scalars(
+                select(Department).where(Department.id.in_(owner_dept_ids))
+            ).all()
+        }
+        if owner_dept_ids
+        else {}
+    )
     period_scores: dict[str, int] = {}
     period_downloads: dict[str, int] = {}
     period_users: dict[str, int] = {}
@@ -235,17 +458,17 @@ def _rank_tools(
             start=start,
             end=end,
             tool_ids=tool_ids,
+            scope_ids=scope_ids,
+            direction="provider",
         )
-        for row in db.scalars(
-            select(ScoreEntry).where(
-                ScoreEntry.org_id == person.org_id,
-                ScoreEntry.occurred_at >= start,
-                ScoreEntry.occurred_at < end,
-                ScoreEntry.tool_id.in_(tool_ids),
-            )
-        ).all():
-            if scope_ids is not None and row.department_id not in scope_ids:
-                continue
+        for row in metrics_scope.score_entries_for_scope(
+            db,
+            org_id=person.org_id,
+            start=start,
+            end=end,
+            scope_ids=scope_ids,
+            tool_ids=tool_ids,
+        ):
             period_scores[row.tool_id] = period_scores.get(row.tool_id, 0) + row.delta
 
     entries: list[dict] = []
@@ -274,6 +497,14 @@ def _rank_tools(
             if metric == "rating_avg" and count
             else float(value)
         )
+        domain = (
+            brief_domain(domain_map.get(tool.domain_id))
+            if tool.domain_id and domain_map.get(tool.domain_id)
+            else None
+        )
+        owner_department = brief_department(
+            department_map.get(tool.owner_dept_id)
+        )
         entries.append(
             {
                 "tool": {
@@ -282,8 +513,8 @@ def _rank_tools(
                     "kind": tool.kind,
                     "icon_key": tool.icon_key,
                     "summary": tool.summary,
-                    "domain": brief_domain(db.get(Domain, tool.domain_id) if tool.domain_id else None),
-                    "owner_department": brief_department(db.get(Department, tool.owner_dept_id)),
+                    "domain": domain,
+                    "owner_department": owner_department,
                     "review_count": bucket.get("review_count", 0),
                     "active_users": period_users.get(tool.id, 0),
                 },
@@ -313,26 +544,30 @@ def _rank_people(
     start,
     end,
     settings: Settings,
+    *,
+    scope_ids: set[str] | None = None,
 ) -> list[dict]:
     if not tool_ids:
         return []
-    stmt = (
-        select(
-            ScoreEntry.person_id,
-            func.sum(ScoreEntry.delta),
-            func.count(func.distinct(ScoreEntry.tool_id)),
-        )
-        .where(
-            ScoreEntry.org_id == person.org_id,
-            ScoreEntry.tool_id.in_(tool_ids),
-        )
-        .group_by(ScoreEntry.person_id)
+    entries_for_people = metrics_scope.score_entries_for_scope(
+        db,
+        org_id=person.org_id,
+        start=start,
+        end=end,
+        scope_ids=scope_ids,
+        tool_ids=tool_ids,
     )
-    if start is not None and end is not None:
-        stmt = stmt.where(
-            ScoreEntry.occurred_at >= start, ScoreEntry.occurred_at < end
+    grouped: dict[str, dict] = {}
+    for entry in entries_for_people:
+        bucket = grouped.setdefault(
+            entry.person_id, {"value": 0, "tools": set()}
         )
-    rows = db.execute(stmt).all()
+        bucket["value"] += int(entry.delta or 0)
+        bucket["tools"].add(entry.tool_id)
+    rows = [
+        (person_id, bucket["value"], len(bucket["tools"]))
+        for person_id, bucket in grouped.items()
+    ]
     people = {
         row.id: row
         for row in db.scalars(
@@ -378,88 +613,89 @@ def _rank_departments(
     ]
     if scope_ids is not None:
         usable = [row for row in usable if row.id in scope_ids]
-    if not usable or not tool_ids:
+    if not usable:
         return []
     usable_ids = {row.id for row in usable}
+    department_map = {row.id: row for row in departments}
 
-    score_stmt = (
-        select(
-            ScoreEntry.department_id,
-            ScoreEntry.person_id,
-            func.sum(ScoreEntry.delta),
-        )
-        .where(
-            ScoreEntry.org_id == person.org_id,
-            ScoreEntry.department_id.in_(usable_ids),
-            ScoreEntry.tool_id.in_(tool_ids),
-        )
-        .group_by(ScoreEntry.department_id, ScoreEntry.person_id)
-    )
-    if start is not None and end is not None:
-        score_stmt = score_stmt.where(
-            ScoreEntry.occurred_at >= start, ScoreEntry.occurred_at < end
-        )
     contributions: dict[str, int] = {}
     contributors: dict[str, set[str]] = {}
-    for department_id, person_id, delta in db.execute(score_stmt).all():
-        contributions[department_id] = contributions.get(department_id, 0) + int(
-            delta or 0
-        )
-        contributors.setdefault(department_id, set()).add(person_id)
+    for entry in metrics_scope.score_entries_for_scope(
+        db,
+        org_id=person.org_id,
+        start=start,
+        end=end,
+        scope_ids=scope_ids,
+        tool_ids=tool_ids,
+    ):
+        for department_id in metrics_scope.score_path_ids(entry) & usable_ids:
+            contributions[department_id] = contributions.get(department_id, 0) + int(
+                entry.delta or 0
+            )
+            contributors.setdefault(department_id, set()).add(entry.person_id)
 
     users: dict[str, set[str]] = {}
-    use_stmt = (
-        select(UsageFact.consumer_dept_id, UsageFact.person_id)
-        .where(
-            UsageFact.org_id == person.org_id,
-            UsageFact.type == "USE_SUCCEEDED",
-            UsageFact.status == "accepted",
-            UsageFact.consumer_dept_id.in_(usable_ids),
-            UsageFact.tool_id.in_(tool_ids),
-            UsageFact.person_id.is_not(None),
-        )
-        .distinct()
+    if tool_ids:
+        facts = metrics.facts_between(db, person.org_id, start, end) if start and end else []
+        if start is None or end is None:
+            facts = list(
+                db.scalars(
+                    select(UsageFact).where(
+                        UsageFact.org_id == person.org_id,
+                        UsageFact.type == metrics.HUMAN,
+                        UsageFact.status == "accepted",
+                    )
+                ).all()
+            )
+        for fact in facts:
+            if (
+                fact.tool_id not in tool_ids
+                or fact.type != metrics.HUMAN
+                or fact.status != "accepted"
+                or not fact.person_id
+            ):
+                continue
+            if start is not None and end is not None and not (
+                start <= fact.occurred_at < end
+            ):
+                continue
+            for department_id in (
+                metrics_scope.fact_path_ids(fact, "consumer") & usable_ids
+            ):
+                users.setdefault(department_id, set()).add(fact.person_id)
+
+    employees_by_department: dict[str, set[str]] = {
+        department_id: set() for department_id in usable_ids
+    }
+    membership_stmt = select(Membership).where(
+        Membership.org_id == person.org_id,
+        Membership.is_primary.is_(True),
     )
     if start is not None and end is not None:
-        use_stmt = use_stmt.where(
-            UsageFact.occurred_at >= start, UsageFact.occurred_at < end
+        membership_stmt = membership_stmt.where(
+            Membership.valid_from < end,
+            (Membership.valid_to.is_(None)) | (Membership.valid_to > start),
         )
-    for department_id, person_id in db.execute(use_stmt).all():
-        users.setdefault(department_id, set()).add(person_id)
-
-    employees: dict[str, int] = {}
-    if start is not None and end is not None:
-        rows = db.execute(
-            select(
-                Membership.department_id,
-                func.count(func.distinct(Membership.person_id)),
-            )
-            .where(
-                Membership.org_id == person.org_id,
-                Membership.is_primary.is_(True),
-                Membership.department_id.in_(usable_ids),
-                Membership.valid_from < end,
-                (Membership.valid_to.is_(None)) | (Membership.valid_to > start),
-            )
-            .group_by(Membership.department_id)
-        ).all()
     else:
         moment = now_utc()
-        rows = db.execute(
-            select(
-                Membership.department_id,
-                func.count(func.distinct(Membership.person_id)),
-            )
-            .where(
-                Membership.org_id == person.org_id,
-                Membership.is_primary.is_(True),
-                Membership.department_id.in_(usable_ids),
-                Membership.valid_from <= moment,
-                (Membership.valid_to.is_(None)) | (Membership.valid_to > moment),
-            )
-            .group_by(Membership.department_id)
-        ).all()
-    employees = {department_id: int(count or 0) for department_id, count in rows}
+        membership_stmt = membership_stmt.where(
+            Membership.valid_from <= moment,
+            (Membership.valid_to.is_(None)) | (Membership.valid_to > moment),
+        )
+    for membership in db.scalars(membership_stmt).all():
+        membership_department = department_map.get(membership.department_id)
+        path = (
+            list(membership_department.path_ids or [])
+            if membership_department is not None
+            else []
+        )
+        for department_id in path:
+            if department_id in employees_by_department:
+                employees_by_department[department_id].add(membership.person_id)
+    employees = {
+        department_id: len(people)
+        for department_id, people in employees_by_department.items()
+    }
 
     entries = []
     for department in usable:

@@ -4,7 +4,7 @@ import { demoViews } from './dashboard'
 import { assignmentsFor, initialDirectory, renameRole, roleIds, type Directory, type RoleId } from './access'
 import { makeDraft, submission } from './submission'
 import { defaultCatalog,resolveArea } from './catalog'
-import { businessArea } from './model'
+import { businessArea, sorts, types } from './model'
 import { applyOrg, initialOrg, planChange, type OrgChange } from './organization'
 import type { Draft, Area } from './model'
 import { canReview, contributors, isVisible, type Entry, type Hub, type Kind, type Sort } from './model'
@@ -13,7 +13,7 @@ import { deleteVersion, createVersion, ensureSession, getDrafts, getFavorites, g
 import { applyDetail, applyReviews, syncPerson, toEntry, toEntryFromBrief, toNotice } from './api/adapters'
 import { removeReview, upsertReview } from './api/client'
 import { draftFromVersion, kindFromApi, stepFromApi } from './publishApi'
-import type { ApiDraftItem } from './api/types'
+import type { ApiDraftItem, ApiStatisticsPreset } from './api/types'
 import { domains } from './model'
 
 export { apiMode } from './api/config'
@@ -61,6 +61,7 @@ export const apiModuleErrors = reactive<Record<string, string>>({})
 export const apiUnreadCount = ref(0)
 export const pendingApprovalId = ref('')
 export const pendingVersionId = ref('')
+export const statisticsPreset = ref<ApiStatisticsPreset | null>(null)
 export const apiCursors = reactive<Record<string, string | null>>({
   mine: null,
   maintained: null,
@@ -71,18 +72,54 @@ export const apiCursors = reactive<Record<string, string | null>>({
 })
 export const apiPrefsKey = (personId: string) =>
   `easyhub:api-pref:v1:${import.meta.env.MODE}:${personId}`
+type MarketFilterPrefs = {
+  query?: string
+  category?: '全部' | Kind
+  order?: Sort
+  scope?: string
+  area?: string
+  tag?: string
+  limitedOnly?: boolean
+  onlyHighScore?: boolean
+}
+type ApiPlanPrefs = {
+  viewId?: string
+  page?: string
+  space?: string
+  ranking?: string
+  market?: MarketFilterPrefs
+}
+function cleanMarketFilterPrefs(raw: unknown): MarketFilterPrefs {
+  if (!raw || typeof raw !== 'object') return {}
+  const value = raw as Record<string, unknown>
+  const result: MarketFilterPrefs = {}
+  if (typeof value.query === 'string') result.query = value.query
+  if (
+    typeof value.category === 'string'
+    && (value.category === '全部' || (types as readonly string[]).includes(value.category))
+  ) {
+    result.category = value.category as MarketFilterPrefs['category']
+  }
+  if (
+    typeof value.order === 'string'
+    && (sorts as readonly string[]).includes(value.order)
+  ) {
+    result.order = value.order as Sort
+  }
+  if (typeof value.scope === 'string') result.scope = value.scope
+  if (typeof value.area === 'string') result.area = value.area
+  if (typeof value.tag === 'string') result.tag = value.tag
+  if (typeof value.limitedOnly === 'boolean') result.limitedOnly = value.limitedOnly
+  if (typeof value.onlyHighScore === 'boolean') result.onlyHighScore = value.onlyHighScore
+  return result
+}
 function readPlan() {
   const personId = apiMe.value?.id
   if (!personId) return null
   try {
     const raw = localStorage.getItem(apiPrefsKey(personId))
     if (!raw) return null
-    const parsed = JSON.parse(raw) as {
-      viewId?: string
-      page?: string
-      space?: string
-      ranking?: string
-    }
+    const parsed = JSON.parse(raw) as ApiPlanPrefs
     return parsed && typeof parsed === 'object' ? parsed : null
   } catch {
     return null
@@ -100,11 +137,50 @@ export function savePrefs() {
         page: page.value,
         space: space.value,
         ranking: ranking.value,
+        market: {
+          query: query.value,
+          category: category.value,
+          order: order.value,
+          scope: scope.value,
+          area: area.value,
+          tag: tag.value,
+          limitedOnly: limitedOnly.value,
+          onlyHighScore: onlyHighScore.value,
+        },
       }),
     )
   } catch {
     /* Session-only preference. */
   }
+}
+export function restoreMarketFilterPrefs(
+  options?: {
+    scopes?: readonly string[]
+    areas?: readonly string[]
+  },
+) {
+  const prefs = cleanMarketFilterPrefs(readPlan()?.market)
+  query.value = prefs.query ?? ''
+  category.value = prefs.category ?? '全部'
+  order.value = prefs.order ?? '综合排序'
+  scope.value = (
+    options?.scopes
+    && prefs.scope
+    && prefs.scope !== '全部领域'
+    && !options.scopes.includes(prefs.scope)
+  )
+    ? '全部领域'
+    : prefs.scope || '全部领域'
+  area.value = (
+    options?.areas
+    && prefs.area
+    && !options.areas.includes(prefs.area)
+  )
+    ? ''
+    : prefs.area || ''
+  tag.value = prefs.tag ?? ''
+  limitedOnly.value = prefs.limitedOnly ?? false
+  onlyHighScore.value = prefs.onlyHighScore ?? false
 }
 export const apiActiveView = computed(() => {
   const views = apiViews.value
@@ -195,6 +271,17 @@ export const apiRankingsView = computed(() => {
         actions: context.capabilities,
       }
     : null
+})
+export const apiProfileDepartment = computed(() =>
+  apiMe.value?.department?.name || '',
+)
+export const apiProfileRole = computed(() => {
+  const person = apiMe.value
+  const title = person?.job_title?.trim()
+  if (title) return title
+  const contexts = person?.contexts || []
+  const primary = contexts.find(context => context.scope_kind !== 'SELF') || contexts[0]
+  return primary?.management_name || primary?.display_name || apiRole.value || '员工'
 })
 export const apiCanRankings = computed(() => Boolean(apiRankingsView.value))
 export const apiOrgManagementView = computed(() => {
@@ -363,6 +450,7 @@ export async function loadApi(requestGeneration = authGeneration): Promise<boole
     apiMe.value = person
     apiPersonName.value = person.display_name
     hub.uid = syncPerson(person)
+    restoreMarketFilterPrefs()
 
     const safe = async <T,>(name: string, task: () => Promise<T>, fallback: T): Promise<T> => {
       try {
@@ -685,6 +773,7 @@ export const scope = ref('全部领域')
 export const scoped = computed(() => library.value.filter(e => (scope.value === '全部领域' || scope.value === e.domain) && (!area.value || businessArea(e)===area.value)))
 export const board = computed(() => contributors(scoped.value))
 export const query = ref('')
+export const tag = ref('')
 export const category = ref<'全部' | Kind>('全部')
 export const order = ref<Sort>('综合排序')
 export const limitedOnly = ref(false)
@@ -726,7 +815,7 @@ watch(modal, (name) => {
 export function toggle(name: string) { menu.value = menu.value === name ? '' : name }
 export function resetFilters() {
   category.value = '全部'; order.value = '综合排序'; query.value = ''
-  limitedOnly.value = false; onlyHighScore.value = false; area.value=''
+  tag.value = ''; limitedOnly.value = false; onlyHighScore.value = false; area.value=''
 }
 export function navigate(to: typeof page.value) {
   if (apiMode) {
@@ -1192,15 +1281,37 @@ export async function openNotice(notice: {
   if (targetType === 'version' && targetId) {
     pendingVersionId.value = targetId
     if (apiMode) {
+      await refreshDrafts()
+      const draft = drafts.value.find(item => item.api?.versionId === targetId)
+      if (draft) {
+        await resumeDraft(draft)
+        return
+      }
       const ownerTool = hub.entries.find(entry =>
         entry.api?.submissions?.some(item => item.id === targetId),
       )
       if (ownerTool) {
-        selected.value = ownerTool
-        await publish(ownerTool)
-      } else {
+        try {
+          sessionStorage.setItem(`easyhub:focusVersion:${ownerTool.id}`, targetId)
+        } catch { /* The detail view can still open without a saved focus hint. */ }
+        openDetail(ownerTool)
+        return
+      }
+      try {
+        const version = await getVersion(targetId)
+        try {
+          sessionStorage.setItem(`easyhub:focusVersion:${version.tool_id}`, targetId)
+        } catch { /* The detail view can still open without a saved focus hint. */ }
+        const tool = hub.entries.find(entry => entry.id === version.tool_id)
+        if (tool) {
+          openDetail(tool)
+        } else {
+          replaceHash(`#tool/${encodeURIComponent(version.tool_id)}`)
+          await openHash()
+        }
+      } catch {
         navigate('驾驶舱')
-        toast('该退回版本已不可处理或已更新')
+        toast('该版本已不可处理或已更新')
       }
       return
     }

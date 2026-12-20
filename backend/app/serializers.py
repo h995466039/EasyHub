@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session as OrmSession
 
+from .config import Settings
 from .constants import KIND_MANIFEST_FIELDS
 from .models import (
     Approval,
@@ -19,7 +20,7 @@ from .models import (
     ToolVersion,
 )
 from .services import access, orgtree, toolstats
-from .services.artifacts import artifact_payload, check_summary
+from .services.artifacts import artifact_payload, artifact_ready, check_summary
 from .services.preconditions import etag
 from .timeutil import iso, now_utc
 
@@ -89,6 +90,45 @@ def person_primary_department_map(
     return result
 
 
+def person_and_primary_department_map(
+    db: OrmSession, person_ids: set[str]
+) -> tuple[dict[str, Person], dict[str, Department]]:
+    ids = {value for value in person_ids if value}
+    if not ids:
+        return {}, {}
+    moment = now_utc()
+    rows = db.execute(
+        select(Person, Department)
+        .outerjoin(
+            Membership,
+            and_(
+                Membership.person_id == Person.id,
+                Membership.org_id == Person.org_id,
+                Membership.is_primary.is_(True),
+                Membership.valid_from <= moment,
+                or_(
+                    Membership.valid_to.is_(None),
+                    Membership.valid_to > moment,
+                ),
+            ),
+        )
+        .outerjoin(Department, Department.id == Membership.department_id)
+        .where(Person.id.in_(ids))
+        .order_by(
+            Person.id,
+            Membership.valid_from.desc(),
+            Membership.id.desc(),
+        )
+    ).all()
+    people: dict[str, Person] = {}
+    departments: dict[str, Department] = {}
+    for person, department in rows:
+        people[person.id] = person
+        if person.id not in departments and department is not None:
+            departments[person.id] = department
+    return people, departments
+
+
 def domain_map(db: OrmSession, ids: set[str]) -> dict[str, Domain]:
     if not ids:
         return {}
@@ -117,13 +157,26 @@ def audience_payload(
     selected_ids: list[str] | None,
     *,
     revision: int = 1,
+    departments: list[Department] | None = None,
+    summary: dict | None = None,
 ) -> dict:
-    ids = access.audience_departments(db, mode, owner_dept_id, selected_ids)
-    rows = department_map(db, ids)
-    ordered = sorted(rows.values(), key=lambda row: (row.path_ids or [], row.name))
-    summary = access.audience_summary(
-        db, mode, owner_dept_id, selected_ids, revision=revision
+    ids = access.audience_departments(
+        db, mode, owner_dept_id, selected_ids, departments=departments
     )
+    if departments is not None:
+        rows = {row.id: row for row in departments if row.id in ids}
+    else:
+        rows = department_map(db, ids)
+    ordered = sorted(rows.values(), key=lambda row: (row.path_ids or [], row.name))
+    if summary is None:
+        summary = access.audience_summary(
+            db,
+            mode,
+            owner_dept_id,
+            selected_ids,
+            revision=revision,
+            departments=departments,
+        )
     return {
         "mode": mode,
         "departments": [brief_department(row) for row in ordered],
@@ -140,29 +193,181 @@ def _actions_for(
     *,
     include_admin: bool,
     departments: list[Department] | None = None,
+    settings: Settings | None = None,
+    permission_keys: set[str] | None = None,
 ) -> list[str]:
     actions = ["tools.read"]
+    resolved_permissions = permission_keys
+
+    def permissions() -> set[str]:
+        nonlocal resolved_permissions
+        if resolved_permissions is None:
+            resolved_permissions = access.permission_keys_for_department(
+                db,
+                viewer,
+                tool.owner_dept_id,
+                departments=departments,
+            )
+        return resolved_permissions
+
     visible = access.tool_visible(db, tool, viewer, department, departments)
     listed = (
         visible
         and tool.status == "LISTED"
         and version is not None
         and version.state == "APPROVED"
+        and access.version_visible(
+            db, tool, version, viewer, department, departments
+        )
     )
     if listed and version and version.source_type == "FILE":
-        actions.append("tools.download")
+        artifact = artifact_for_version(db, version)
+        if artifact_ready(artifact, settings):
+            actions.append("tools.download")
     if listed and version and version.source_type == "URL":
         actions.append("tools.open_link")
     if listed and not access.is_tool_owner(tool, viewer):
         actions.extend(["favorites.write", "reviews.write"])
     if include_admin and department is not None:
-        if access.has_permission_for_department(db, viewer, "tools.archive", tool.owner_dept_id):
+        allowed = permissions()
+        if "tools.archive" in allowed:
             actions.append("tools.archive")
-        if access.has_permission_for_department(db, viewer, "tools.suspend", tool.owner_dept_id):
+        if "tools.suspend" in allowed:
             actions.append("tools.suspend")
-        if access.has_permission_for_department(db, viewer, "tools.transfer", tool.owner_dept_id):
+        if "tools.transfer" in allowed:
             actions.append("tools.transfer")
+    if tool.status in {"ARCHIVED", "SUSPENDED"} and (
+        tool.maintainer_id == viewer.id
+        or (
+            department is not None
+            and bool({"tools.archive", "tools.suspend"} & permissions())
+        )
+    ):
+        actions.append("tools.relist")
     return actions
+
+
+def _tool_card_sources(
+    db: OrmSession,
+    tools: list[Tool],
+    viewer: Person,
+    *,
+    person_ids: set[str] | None = None,
+    all_departments: list[Department] | None = None,
+) -> dict:
+    ids = [row.id for row in tools]
+    people_ids = (
+        person_ids
+        if person_ids is not None
+        else {row.creator_id for row in tools}
+    )
+    stats, favorites = toolstats.stats_and_favorites_for(
+        db, ids, viewer.id
+    )
+    department_ids = (
+        {row.owner_dept_id for row in tools}
+        | {row.origin_dept_id for row in tools}
+    )
+    if all_departments is not None:
+        department_index = orgtree.index(all_departments)
+        departments = {
+            dept_id: department_index[dept_id]
+            for dept_id in department_ids
+            if dept_id in department_index
+        }
+    else:
+        departments = department_map(db, department_ids)
+    people, people_departments = person_and_primary_department_map(
+        db, people_ids
+    )
+    return {
+        "stats": stats,
+        "favorites": favorites,
+        "versions": version_map(db, {row.current_version_id for row in tools}),
+        "departments": departments,
+        "domains": domain_map(
+            db, {row.domain_id for row in tools if row.domain_id}
+        ),
+        "people": people,
+        "people_departments": people_departments,
+    }
+
+
+def _build_tool_card(
+    db: OrmSession,
+    tool: Tool,
+    viewer: Person,
+    tz: str,
+    department: Department | None,
+    settings: Settings | None,
+    all_departments: list[Department],
+    sources: dict,
+    *,
+    include_org_department_lists: bool,
+    include_admin_actions: bool,
+    permission_keys: set[str] | None,
+) -> dict:
+    versions = sources["versions"]
+    departments = sources["departments"]
+    domains = sources["domains"]
+    people = sources["people"]
+    people_departments = sources["people_departments"]
+    version = versions.get(tool.current_version_id or "")
+    bucket = sources["stats"].get(tool.id, {})
+    audience_summary = access.audience_summary(
+        db,
+        tool.audience_mode,
+        tool.owner_dept_id,
+        list(tool.audience_department_ids or []),
+        revision=tool.revision,
+        departments=all_departments,
+        include_department_lists=include_org_department_lists,
+    )
+    return {
+        "id": tool.id,
+        "name": tool.name,
+        "kind": tool.kind,
+        "icon_key": tool.icon_key,
+        "summary": tool.summary,
+        "tags": list(tool.tags or []),
+        "domain": brief_domain(domains.get(tool.domain_id or "")),
+        "origin_department": brief_department(
+            departments.get(tool.origin_dept_id)
+        ),
+        "owner_department": brief_department(
+            departments.get(tool.owner_dept_id)
+        ),
+        "creator": brief_person(
+            people.get(tool.creator_id),
+            people_departments.get(tool.creator_id),
+        ),
+        "status": tool.status,
+        "current_version": (
+            {
+                "id": version.id,
+                "semver": version.semver,
+                "source_type": version.source_type,
+            }
+            if version is not None
+            else None
+        ),
+        "audience_mode": tool.audience_mode,
+        "audience_summary": audience_summary,
+        "updated_at": iso(tool.updated_at, tz),
+        "stats": bucket,
+        "my_favorite": tool.id in sources["favorites"],
+        "actions": _actions_for(
+            db,
+            tool,
+            version,
+            viewer,
+            department,
+            include_admin=include_admin_actions,
+            departments=all_departments,
+            settings=settings,
+            permission_keys=permission_keys,
+        ),
+    }
 
 
 def tool_cards(
@@ -171,70 +376,37 @@ def tool_cards(
     viewer: Person,
     tz: str,
     department: Department | None = None,
+    settings: Settings | None = None,
+    *,
+    all_departments: list[Department] | None = None,
+    include_org_department_lists: bool = True,
 ) -> list[dict]:
     if not tools:
         return []
-    ids = [row.id for row in tools]
-    stats = toolstats.stats_for(db, ids)
-    favorites = toolstats.my_favorite_ids(db, viewer.id, ids)
-    versions = version_map(db, {row.current_version_id for row in tools})
-    departments = department_map(db, {row.owner_dept_id for row in tools} | {row.origin_dept_id for row in tools})
-    all_departments = orgtree.all_departments(db, tools[0].org_id)
-    domains = domain_map(db, {row.domain_id for row in tools if row.domain_id})
-    people = person_map(db, {row.creator_id for row in tools})
-    creator_departments = person_primary_department_map(db, {row.creator_id for row in tools})
-
-    cards: list[dict] = []
-    for tool in tools:
-        version = versions.get(tool.current_version_id or "")
-        bucket = stats.get(tool.id, {})
-        audience = audience_payload(
+    if all_departments is None:
+        all_departments = orgtree.all_departments(db, tools[0].org_id)
+    sources = _tool_card_sources(
+        db,
+        tools,
+        viewer,
+        all_departments=all_departments,
+    )
+    return [
+        _build_tool_card(
             db,
-            tool.audience_mode,
-            tool.owner_dept_id,
-            list(tool.audience_department_ids or []),
-            revision=tool.revision,
+            tool,
+            viewer,
+            tz,
+            department,
+            settings,
+            all_departments,
+            sources,
+            include_org_department_lists=include_org_department_lists,
+            include_admin_actions=False,
+            permission_keys=None,
         )
-        cards.append(
-            {
-                "id": tool.id,
-                "name": tool.name,
-                "kind": tool.kind,
-                "icon_key": tool.icon_key,
-                "summary": tool.summary,
-                "tags": list(tool.tags or []),
-                "domain": brief_domain(domains.get(tool.domain_id or "")),
-                "owner_department": brief_department(departments.get(tool.owner_dept_id)),
-                "creator": brief_person(
-                    people.get(tool.creator_id), creator_departments.get(tool.creator_id)
-                ),
-                "status": tool.status,
-                "current_version": (
-                    {
-                        "id": version.id,
-                        "semver": version.semver,
-                        "source_type": version.source_type,
-                    }
-                    if version is not None
-                    else None
-                ),
-                "audience_mode": tool.audience_mode,
-                "audience_summary": audience["summary"],
-                "updated_at": iso(tool.updated_at, tz),
-                "stats": bucket,
-                "my_favorite": tool.id in favorites,
-                "actions": _actions_for(
-                    db,
-                    tool,
-                    version,
-                    viewer,
-                    department,
-                    include_admin=False,
-                    departments=all_departments,
-                ),
-            }
-        )
-    return cards
+        for tool in tools
+    ]
 
 
 def review_payload(
@@ -261,15 +433,17 @@ def version_payload(
     tz: str,
     *,
     include_actions: bool = True,
+    settings: Settings | None = None,
 ) -> dict:
     artifact = artifact_for_version(db, version)
-    distributable = (
+    listed_approved = (
         tool.status == "LISTED"
         and version.state == "APPROVED"
-        and version.source_type == "FILE"
-        and artifact is not None
-        and artifact.check_state == "PASSED"
     )
+    artifact_ok = version.source_type != "FILE" or artifact_ready(artifact, settings)
+    available = listed_approved and artifact_ok
+    distributable = available and version.source_type == "FILE"
+    audience_owner_id = access.version_audience_owner(db, tool, version)
     payload = {
         "id": version.id,
         "tool_id": tool.id,
@@ -278,6 +452,7 @@ def version_payload(
         "published_at": iso(version.published_at or version.submitted_at, tz),
         "compatibility": (version.manifest or {}).get("environment"),
         "source_type": version.source_type,
+        "source_url": version.https_url,
         "size_bytes": artifact.size_bytes if artifact else None,
         "sha256": artifact.sha256 if artifact else None,
         "distributable": distributable,
@@ -286,20 +461,40 @@ def version_payload(
         "summary": version.summary if version.summary is not None else tool.summary,
         "instructions": version.instructions if version.instructions is not None else tool.instructions,
         "kind": version.kind or tool.kind,
+        "domain_id": version.domain_id if version.domain_id is not None else tool.domain_id,
+        "tags": list(version.tags) if version.tags is not None else list(tool.tags or []),
+        "icon_key": version.icon_key or tool.icon_key,
         "manifest": dict(version.manifest or {}),
         "audience": audience_payload(
             db,
             version.audience_mode,
-            tool.owner_dept_id,
+            audience_owner_id,
             list(version.audience_department_ids or []),
             revision=version.audience_revision or 1,
         ),
-        "artifact": artifact_payload(artifact) if artifact else None,
-        "check_summary": check_summary(artifact),
+        "artifact": artifact_payload(artifact, settings) if artifact else None,
+        "check_summary": check_summary(artifact, settings),
+        "available": available,
+        "unavailable_reason": (
+            None
+            if available
+            else (
+                "工具当前不在架或已停止分发"
+                if tool.status != "LISTED"
+                else "该版本尚未批准分发"
+                if version.state != "APPROVED"
+                else "附件尚未通过当前检查策略"
+            )
+        ),
         "etag": etag(version.revision),
     }
     if include_actions:
-        payload["actions"] = ["tools.download"] if distributable else []
+        if distributable:
+            payload["actions"] = ["tools.download"]
+        elif available and version.source_type == "URL":
+            payload["actions"] = ["tools.open_link"]
+        else:
+            payload["actions"] = []
     return payload
 
 
@@ -309,12 +504,40 @@ def tool_detail(
     viewer: Person,
     tz: str,
     department: Department | None = None,
+    settings: Settings | None = None,
+    *,
+    all_departments: list[Department] | None = None,
 ) -> dict:
-    card = tool_cards(db, [tool], viewer, tz, department)[0]
-    versions = version_map(db, {tool.current_version_id, tool.current_version_id})
+    if all_departments is None:
+        all_departments = orgtree.all_departments(db, tool.org_id)
+    people_ids = {tool.creator_id, tool.maintainer_id}
+    sources = _tool_card_sources(
+        db,
+        [tool],
+        viewer,
+        person_ids=people_ids,
+        all_departments=all_departments,
+    )
+    permission_keys = access.permission_keys_for_department(
+        db, viewer, tool.owner_dept_id, departments=all_departments
+    )
+    card = _build_tool_card(
+        db,
+        tool,
+        viewer,
+        tz,
+        department,
+        settings,
+        all_departments,
+        sources,
+        include_org_department_lists=False,
+        include_admin_actions=True,
+        permission_keys=permission_keys,
+    )
+    versions = sources["versions"]
     version = versions.get(tool.current_version_id or "")
-    people = person_map(db, {tool.creator_id, tool.maintainer_id})
-    people_departments = person_primary_department_map(db, {tool.creator_id, tool.maintainer_id})
+    people = sources["people"]
+    people_departments = sources["people_departments"]
     latest_review = db.scalars(
         select(Review)
         .where(Review.person_id == viewer.id, Review.tool_id == tool.id)
@@ -323,9 +546,7 @@ def tool_detail(
     my_review = latest_review if latest_review is not None and latest_review.state == "ACTIVE" else None
     artifact = artifact_for_version(db, version)
     snapshot_kind = (version.kind if version and version.kind else tool.kind)
-    actions = _actions_for(
-        db, tool, version, viewer, department, include_admin=True
-    )
+    actions = list(card["actions"])
     relations = []
     if tool.creator_id == viewer.id:
         relations.append("creator")
@@ -334,6 +555,9 @@ def tool_detail(
         actions.append("versions.create")
     card.update(
         {
+            "origin_department": brief_department(
+                sources["departments"].get(tool.origin_dept_id)
+            ),
             "creator": brief_person(
                 people.get(tool.creator_id), people_departments.get(tool.creator_id)
             ),
@@ -352,16 +576,18 @@ def tool_detail(
                 tool.owner_dept_id,
                 list(tool.audience_department_ids or []),
                 revision=tool.revision,
+                departments=all_departments,
+                summary=card["audience_summary"],
             ),
             "source_type": version.source_type if version else None,
             "source_url": version.https_url if version else None,
-            "artifact": artifact_payload(artifact) if artifact else None,
+            "artifact": artifact_payload(artifact, settings) if artifact else None,
             "my_review": review_payload(db, my_review, tz) if my_review else None,
             "my_review_state": (
                 latest_review.state if latest_review is not None else "NONE"
             ),
             "my_review_etag": etag(latest_review.revision) if latest_review is not None else None,
-            "check_summary": check_summary(artifact),
+            "check_summary": check_summary(artifact, settings),
             "actions": list(dict.fromkeys(actions)),
             "relations": relations,
             "revision": tool.revision,

@@ -43,7 +43,7 @@ from .models import (
     UsageFact,
 )
 from .security import hash_password, hash_token
-from .services import access, score
+from .services import access, metrics_scope, score
 from .services.validation import normalize_key
 from .timeutil import now_utc
 
@@ -715,6 +715,8 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
         membership = access.active_membership(db, person_id, at, ORG_ID)
         if membership is None:
             return
+        provider_dept_id = score.owner_at(db, tool, at)
+        consumer_dept_id = membership.department_id
         fact = UsageFact(
             org_id=ORG_ID,
             execution_id=execution_id,
@@ -724,8 +726,10 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
             person_id=person_id,
             channel=channel,
             occurred_at=at,
-            provider_dept_id=score.owner_at(db, tool, at),
-            consumer_dept_id=membership.department_id,
+            provider_dept_id=provider_dept_id,
+            consumer_dept_id=consumer_dept_id,
+            provider_path_ids=metrics_scope.department_path(db, provider_dept_id),
+            consumer_path_ids=metrics_scope.department_path(db, consumer_dept_id),
         )
         db.add(fact)
         db.flush()
@@ -765,6 +769,8 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
             completed_at=at,
         )
         db.add(download)
+        provider_dept_id = score.owner_at(db, tool, at)
+        consumer_dept_id = membership.department_id if membership else None
         db.add(
             UsageFact(
                 org_id=ORG_ID,
@@ -775,8 +781,10 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
                 person_id=person_id,
                 channel="WEB",
                 occurred_at=at,
-                provider_dept_id=score.owner_at(db, tool, at),
-                consumer_dept_id=membership.department_id if membership else None,
+                provider_dept_id=provider_dept_id,
+                consumer_dept_id=consumer_dept_id,
+                provider_path_ids=metrics_scope.department_path(db, provider_dept_id),
+                consumer_path_ids=metrics_scope.department_path(db, consumer_dept_id),
                 source_ref=download.id,
             )
         )
@@ -912,6 +920,7 @@ def seed_all(db: OrmSession, settings: Settings, *, force: bool = False) -> bool
             scopes=["tools.read", "tools.download", "usage.write"],
             audience_mode="OWNER_TREE",
             audience_department_ids=[],
+            delegation_mode="USER",
             status="ACTIVE",
             revision=1,
             created_at=NOW - timedelta(days=90),

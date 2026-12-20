@@ -12,7 +12,14 @@ import {
 import { decideApproval, getApproval, listApprovals } from './api/client'
 import type { ApiApproval, ApiApprovalDetail, ApiCheckSummary, ApiContext } from './api/types'
 import { extraFields } from './model'
-import { kindFromApi, MANIFEST_KEYS, manifestFromApi } from './publishApi'
+import {
+  displayVersionChange,
+  formatAudienceSummary,
+  kindFromApi,
+  MANIFEST_KEYS,
+  manifestFromApi,
+  transferAudienceView,
+} from './publishApi'
 
 const items = ref<ApiApproval[]>([])
 const loading = ref(false)
@@ -36,6 +43,13 @@ const contexts = computed<ApiContext[]>(() => apiReviewContexts.value)
 const selectedContext = computed(
   () => contexts.value.find(item => item.assignment_id === selectedAssignmentId.value) || null,
 )
+const selectedChanges = computed(() => (selected.value?.changes || []).map(change => ({
+  ...change,
+  ...displayVersionChange(change),
+})))
+const selectedTransferAudience = computed(() => transferAudienceView(
+  selected.value?.transfer || {},
+))
 
 function syncAssignment(preferred?: string) {
   const available = contexts.value
@@ -196,17 +210,11 @@ async function decide(decision: 'approve' | 'return') {
 }
 
 function audienceText(detail: ApiApprovalDetail) {
-  const audience = detail.declaration?.audience || detail.transfer?.audience
+  const audience = detail.declaration?.audience
+    || detail.transfer?.proposed_audience
+    || detail.transfer?.audience
   if (!audience) return '—'
-  const summary = audience.summary
-  if (summary) {
-    return `${summary.direct_label}${summary.inherited_label ? `；${summary.inherited_label}` : ''}`
-  }
-  const names = (audience.departments || []).map(item => item.name)
-  const labels: Record<string, string> = {
-    OWNER_ONLY: '本团队直接共享', OWNER_TREE: '本团队及下级', SELECTED: '指定团队', ORG: '全组织',
-  }
-  return `${labels[audience.mode || ''] || audience.mode || '—'}${names.length && audience.mode !== 'ORG' ? `（${names.join('、')}）` : ''}`
+  return formatAudienceSummary(audience)
 }
 
 const manifestLabels: Record<string, string> = {
@@ -264,22 +272,6 @@ function formatDate(value?: string) {
   if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
-}
-
-function displayValue(value: unknown) {
-  if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    if ('mode' in obj) {
-      const labels: Record<string, string> = {
-        OWNER_ONLY: '仅本团队', OWNER_TREE: '本团队及下级', SELECTED: '指定团队', ORG: '全组织',
-      }
-      return String(labels[String(obj.mode)] || obj.mode)
-    }
-    if ('name' in obj) return String(obj.name)
-    return JSON.stringify(obj)
-  }
-  return String(value)
 }
 
 onMounted(async () => {
@@ -402,7 +394,7 @@ watch(selectedAssignmentId, () => {
             <span>提交人：{{ selected.submitted_by?.display_name || '—' }}</span>
             <span>提交时间：{{ formatDate(selected.submitted_at) }}</span>
             <span>审核范围：{{ selected.scope?.label || '—' }}</span>
-            <span>可见范围：{{ audienceText(selected) }}</span>
+            <span>{{ selected.subject_type === 'TRANSFER' ? '拟共享范围' : '可见范围' }}：{{ audienceText(selected) }}</span>
           </div>
           <p v-if="selected.declaration?.summary" class="summary">{{ selected.declaration.summary }}</p>
           <dl class="properties">
@@ -410,7 +402,7 @@ watch(selectedAssignmentId, () => {
               <dt>接入说明</dt>
               <dd>{{ selected.declaration.instructions || '—' }}</dd>
               <template v-if="selected.declaration.change_note">
-                <dt>变更说明</dt><dd>{{ selected.declaration.change_note }}</dd>
+                <dt>更新说明</dt><dd>{{ selected.declaration.change_note }}</dd>
               </template>
               <dt>来源</dt>
               <dd v-if="selected.declaration.source?.type === 'URL'">
@@ -434,14 +426,28 @@ watch(selectedAssignmentId, () => {
                 <dt>接收维护人</dt>
                 <dd>{{ selected.transfer.to_maintainer.display_name || selected.transfer.to_maintainer.name || '—' }}</dd>
               </template>
+              <dt>当前共享范围</dt><dd>{{ selectedTransferAudience.current }}</dd>
+              <dt>拟共享范围</dt><dd>{{ selectedTransferAudience.proposed }}</dd>
+              <dt>读者变化</dt>
+              <dd>
+                <span>{{ selectedTransferAudience.readerChanges.summary }}</span>
+                <div
+                  v-if="selectedTransferAudience.readerChanges.listsAvailable"
+                  class="reader-change-grid"
+                >
+                  <div><b>新增读者</b><span>{{ selectedTransferAudience.readerChanges.added.join('、') || '无' }}</span></div>
+                  <div><b>失去读者</b><span>{{ selectedTransferAudience.readerChanges.removed.join('、') || '无' }}</span></div>
+                  <div><b>保留读者</b><span>{{ selectedTransferAudience.readerChanges.retained.join('、') || '无' }}</span></div>
+                </div>
+              </dd>
               <dt>移交说明</dt><dd>{{ selected.transfer.reason || '—' }}</dd>
             </template>
           </dl>
           <div v-if="selected.changes?.length" class="changes">
             <strong>与当前在架版差异</strong>
             <ul>
-              <li v-for="change in selected.changes" :key="change.field">
-                {{ change.label || change.field }}：{{ displayValue(change.before) }} → {{ displayValue(change.after) }}
+              <li v-for="change in selectedChanges" :key="change.field">
+                {{ change.label || change.field }}：{{ change.before }} → {{ change.after }}
               </li>
             </ul>
           </div>
@@ -496,6 +502,7 @@ watch(selectedAssignmentId, () => {
 .properties dt{color:#717986}.properties dd{margin:0;color:#343c4a;white-space:pre-line;overflow-wrap:anywhere}
 .changes{margin:12px 0;padding:12px 14px;border-radius:8px;background:#fff7f1;color:#6d3c1d;font-size:13px}
 .changes ul{margin:6px 0 0;padding-left:18px;line-height:1.7}
+.reader-change-grid{display:grid;gap:5px;margin-top:6px}.reader-change-grid div{display:grid;grid-template-columns:68px minmax(0,1fr);gap:6px}.reader-change-grid b{font-weight:600}
 form{display:grid;gap:12px;margin-top:16px}textarea{width:100%;border:1px solid #dfe3ea;border-radius:9px;padding:10px 12px;font:inherit;box-sizing:border-box;resize:vertical}
 .form-actions{justify-content:flex-end;gap:10px;flex-wrap:wrap}.danger{background:#c94730 !important}
 .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}

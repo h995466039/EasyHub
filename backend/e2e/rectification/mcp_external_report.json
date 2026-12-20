@@ -1,0 +1,466 @@
+{
+  "schema": "easyhub.mcp_external_verification.v1",
+  "requirement": "RA-AC-29",
+  "run_id": "2cb29f6cac",
+  "started_at_utc": "2026-12-20T17:14:35.068900Z",
+  "finished_at_utc": "2026-12-20T17:14:55.085861Z",
+  "client": {
+    "primary_type": "official-python-mcp-sdk-streamable-http",
+    "sdk": {
+      "available": true,
+      "distribution": "mcp",
+      "version": "2.4.0",
+      "latest_handshake_version": "2025-11-25",
+      "python": "3.12.13"
+    },
+    "supplementary_type": "independent-httpx-jsonrpc-http",
+    "transport": "Streamable HTTP POST /mcp (JSON-RPC 2.0)"
+  },
+  "environment": {
+    "server_url": "http://127.0.0.1:8034",
+    "bind_host": "127.0.0.1",
+    "port": 8034,
+    "database": "easyhub_mcp_verify",
+    "mysql_host": "127.0.0.1",
+    "mysql_port": 13306,
+    "redis_db": 15,
+    "dev_mode": true,
+    "seed_on_start": true,
+    "auto_create": false,
+    "alembic_upgrade_head": true,
+    "mysql_version": "8.4.13",
+    "migration_revisions": [
+      "b8e4f1c2a7d9"
+    ],
+    "reset_database": true,
+    "storage_dir": "F:\\Project\\EasyHub\\backend\\var\\mcp_external_storage",
+    "uvicorn_pid": 31284,
+    "ready_status": "ready",
+    "cache": "redis",
+    "api_version": "1.0.0",
+    "health": {
+      "status": "ok",
+      "service": "easyhub-api",
+      "version": "1.0.0"
+    },
+    "alembic_stdout_tail": "",
+    "alembic_stderr_tail": "embic.runtime.migration] Context impl MySQLImpl.\nINFO  [alembic.runtime.migration] Will assume non-transactional DDL.\nINFO  [alembic.runtime.migration] Running upgrade  -> 5b7fbb36c95c, initial schema\nINFO  [alembic.runtime.migration] Running upgrade 5b7fbb36c95c -> f0d4867e2fd6, applications grants and request logs\nINFO  [alembic.runtime.migration] Running upgrade f0d4867e2fd6 -> c3d9a1f2b8e4, person username and password credentials\nINFO  [alembic.runtime.migration] Running upgrade c3d9a1f2b8e4 -> a7c2d9e4f1b0, role management names, version snapshots and honest check metadata\nINFO  [alembic.runtime.migration] Running upgrade a7c2d9e4f1b0 -> 9e7a4c1d2f30, application approval workflow and event-time organization paths.\nINFO  [alembic.runtime.migration] Running upgrade 9e7a4c1d2f30 -> 3f6c2a9d8b14, covering index for scoped usage-fact statistics.\nINFO  [alembic.runtime.migration] Running upgrade 3f6c2a9d8b14 -> b8e4f1c2a7d9, multi-valued event-time path indexes for scope aggregation.\n",
+    "application_id": "app_27d4551a994d",
+    "grant_id": "ag_1d9f90dae097",
+    "grant_audience_mode": "SELECTED",
+    "grant_selected_departments": [
+      "dep_ops"
+    ],
+    "grant_delegation_mode": "USER",
+    "server_cleanup": {
+      "uvicorn_started": true,
+      "port_before_cleanup": true,
+      "already_exited": false,
+      "exit_code": 1,
+      "port_after_cleanup": false,
+      "port_8034_free": true
+    }
+  },
+  "summary": {
+    "total_checks": 16,
+    "passed": 16,
+    "failed": 0,
+    "all_passed": true
+  },
+  "checks": [
+    {
+      "id": "RA-AC-29-01",
+      "check": "隔离 MySQL、迁移、播种与真实 uvicorn 启动",
+      "result": "PASS",
+      "key_response_summary": {
+        "database": "easyhub_mcp_verify",
+        "reset_database": true,
+        "mysql_version": "8.4.13",
+        "migration_revisions": [
+          "b8e4f1c2a7d9"
+        ],
+        "bind": "127.0.0.1:8034",
+        "ready": {
+          "status": "ready",
+          "service": "easyhub-api",
+          "version": "1.0.0",
+          "database": "ok",
+          "cache": "redis"
+        },
+        "health": {
+          "status": "ok",
+          "service": "easyhub-api",
+          "version": "1.0.0"
+        },
+        "seed_on_start": true,
+        "dev_mode": true
+      },
+      "details": {
+        "alembic_exit_code": 0,
+        "uvicorn_pid": 31284
+      }
+    },
+    {
+      "id": "RA-AC-29-02",
+      "check": "MCP initialize 协议版本协商",
+      "result": "PASS",
+      "key_response_summary": {
+        "supported_requested": "2024-11-05",
+        "supported_negotiated": "2024-11-05",
+        "unknown_requested": "1900-01-01",
+        "unknown_fallback": "2025-03-26",
+        "serverInfo": {
+          "name": "easy-hub",
+          "version": "1.0.0"
+        },
+        "capabilities": {
+          "tools": {
+            "listChanged": false
+          }
+        }
+      },
+      "details": {
+        "http_status": 200,
+        "server_fallback_http_status": 200,
+        "content_type": "application/json",
+        "request_id_header_present": true
+      }
+    },
+    {
+      "id": "RA-AC-29-03",
+      "check": "MCP 鉴权头兼容与无效密钥拒绝",
+      "result": "PASS",
+      "key_response_summary": {
+        "bearer_header_accepted": true,
+        "bearer_tool_names": [
+          "search_tools",
+          "get_tool_detail",
+          "list_tool_versions",
+          "get_download_link",
+          "list_departments",
+          "get_rankings",
+          "get_statistics"
+        ],
+        "invalid_key_http_status": 200,
+        "invalid_key_business_error_header": "1",
+        "invalid_key_code": "APP_UNAUTHENTICATED"
+      },
+      "details": {
+        "bearer_http_status": 200,
+        "invalid_key_audit_stream_200": true
+      }
+    },
+    {
+      "id": "RA-AC-29-04",
+      "check": "官方 MCP SDK initialize、tools/list 与能力发现",
+      "result": "PASS",
+      "key_response_summary": {
+        "client_handshake_requested": "2025-11-25",
+        "negotiated_protocol_version": "2025-03-26",
+        "serverInfo": {
+          "name": "easy-hub",
+          "version": "1.0.0"
+        },
+        "tool_names": [
+          "search_tools",
+          "get_tool_detail",
+          "list_tool_versions",
+          "get_download_link",
+          "list_departments",
+          "get_rankings",
+          "get_statistics"
+        ],
+        "list_changed": false
+      },
+      "details": {
+        "tool_count": 7,
+        "get_download_link_required": [
+          "tool_id",
+          "version_id"
+        ]
+      }
+    },
+    {
+      "id": "RA-AC-29-05",
+      "check": "应用负责人主体 REST 与 MCP 搜索一致性",
+      "result": "PASS",
+      "key_response_summary": {
+        "principal": "application owner (p_he, dep_dev)",
+        "total": 6,
+        "tool_ids": [
+          "t_figma",
+          "t_sheet",
+          "t_json",
+          "t_code",
+          "t_log",
+          "t_report"
+        ],
+        "x_app_key_rest_equal_mcp": true,
+        "authorization_bearer_rest_equal_mcp": true,
+        "app_scoped_rest_equal_mcp": true
+      }
+    },
+    {
+      "id": "RA-AC-29-06",
+      "check": "MCP tools/call 部门、榜单与统计能力",
+      "result": "PASS",
+      "key_response_summary": {
+        "owner_department_ids": [
+          "dep_dev",
+          "dep_ops"
+        ],
+        "ranking_population": "visible_listed",
+        "ranking_metric": "contribution",
+        "statistics_population": "managed_history",
+        "statistics_period_mode": "natural_month"
+      }
+    },
+    {
+      "id": "RA-AC-29-07",
+      "check": "委托令牌签发、受众交集与越界拒绝",
+      "result": "PASS",
+      "key_response_summary": {
+        "grant_audience_departments": [
+          "dep_dev",
+          "dep_ops"
+        ],
+        "requested_selected_departments": [
+          "dep_ops"
+        ],
+        "issued_for": [
+          "p_new",
+          "p_zhou"
+        ],
+        "out_of_audience_denied": {
+          "status_code": 403,
+          "code": "OUT_OF_AUDIENCE",
+          "person_id": "p_wang",
+          "department_id": "dep_fin"
+        },
+        "delegation_mode": "USER"
+      },
+      "details": {
+        "token_responses": {
+          "new": {
+            "person_id": "p_new",
+            "grant_id": "ag_1d9f90dae097",
+            "header": "X-Delegation-Token",
+            "token_type": "delegated_user",
+            "expires_at": "2026-12-21T02:14:49+08:00",
+            "cache_control": "no-store",
+            "pragma": "no-cache",
+            "credential_delivery": "returned_once_hash_only"
+          },
+          "zhou": {
+            "person_id": "p_zhou",
+            "grant_id": "ag_1d9f90dae097",
+            "header": "X-Delegation-Token",
+            "token_type": "delegated_user",
+            "expires_at": "2026-12-21T02:14:49+08:00",
+            "cache_control": "no-store",
+            "pragma": "no-cache",
+            "credential_delivery": "returned_once_hash_only"
+          }
+        }
+      }
+    },
+    {
+      "id": "RA-AC-29-08",
+      "check": "p_new 委托主体 REST 与 MCP 搜索一致性",
+      "result": "PASS",
+      "key_response_summary": {
+        "principal": "p_new (dep_dev via X-Delegation-Token)",
+        "total": 6,
+        "tool_ids": [
+          "t_figma",
+          "t_sheet",
+          "t_json",
+          "t_code",
+          "t_log",
+          "t_report"
+        ],
+        "delegated_tools_list_count": 7,
+        "rest_mcp_equal": true
+      }
+    },
+    {
+      "id": "RA-AC-29-09",
+      "check": "MCP 搜索游标分页（3 页）与 REST 逐页一致",
+      "result": "PASS",
+      "key_response_summary": {
+        "page_count": 3,
+        "page_sizes": [
+          2,
+          2,
+          2
+        ],
+        "collected_unique_count": 6,
+        "pages": [
+          {
+            "page": 1,
+            "item_ids": [
+              "t_figma",
+              "t_sheet"
+            ],
+            "next_cursor_present": true,
+            "total": 6
+          },
+          {
+            "page": 2,
+            "item_ids": [
+              "t_json",
+              "t_code"
+            ],
+            "next_cursor_present": true,
+            "total": 6
+          },
+          {
+            "page": 3,
+            "item_ids": [
+              "t_log",
+              "t_report"
+            ],
+            "next_cursor_present": false,
+            "total": 6
+          }
+        ],
+        "cursors_match_rest": true
+      }
+    },
+    {
+      "id": "RA-AC-29-10",
+      "check": "MCP 关键词搜索与 REST 一致性",
+      "result": "PASS",
+      "key_response_summary": {
+        "query": "林岚",
+        "total": 3,
+        "tool_ids": [
+          "t_sheet",
+          "t_code",
+          "t_report"
+        ],
+        "rest_mcp_order_equal": true
+      }
+    },
+    {
+      "id": "RA-AC-29-11",
+      "check": "应用密钥与委托令牌交集收敛",
+      "result": "PASS",
+      "key_response_summary": {
+        "owner_departments": [
+          "dep_dev",
+          "dep_ops"
+        ],
+        "p_new_departments": [
+          "dep_dev"
+        ],
+        "p_zhou_departments": [
+          "dep_ops"
+        ],
+        "p_new_tool_ids": [
+          "t_figma",
+          "t_sheet",
+          "t_json",
+          "t_code",
+          "t_log",
+          "t_report"
+        ],
+        "p_zhou_tool_ids": [
+          "t_figma",
+          "t_sheet",
+          "t_excel",
+          "t_pdf"
+        ],
+        "p_zhou_rest_mcp_equal": true
+      }
+    },
+    {
+      "id": "RA-AC-29-12",
+      "check": "详情与版本信息 REST/MCP 同主体一致",
+      "result": "PASS",
+      "key_response_summary": {
+        "principal": "p_zhou via X-Delegation-Token",
+        "tool_id": "t_sheet",
+        "actions": [
+          "tools.download"
+        ],
+        "current_version": {
+          "id": "v_12",
+          "semver": "1.0.0",
+          "source_type": "FILE"
+        },
+        "versions": [
+          {
+            "id": "v_12",
+            "semver": "1.0.0",
+            "actions": [
+              "tools.download"
+            ]
+          }
+        ],
+        "detail_rest_equal_mcp": true,
+        "versions_rest_equal_mcp": true
+      }
+    },
+    {
+      "id": "RA-AC-29-13",
+      "check": "MCP 短时下载引用及内容完整性",
+      "result": "PASS",
+      "key_response_summary": {
+        "download_id_present": true,
+        "version_id": "v_12",
+        "person_id": "p_zhou",
+        "content_path_shape": "/api/v1/downloads/<id>/content",
+        "expires_at": "2026-12-21T01:19:53+08:00",
+        "size_bytes": 144,
+        "sha256": "b4bc1b8785641c1ec9f3d4aec9333ef16ba69440a4a12929522ee629aa9c52c7",
+        "content_sha256_header_match": true,
+        "storage_location_fields_present": false
+      }
+    },
+    {
+      "id": "RA-AC-29-14",
+      "check": "撤销授权后下一次 MCP 调用立即拒绝",
+      "result": "PASS",
+      "key_response_summary": {
+        "grant_id": "ag_1d9f90dae097",
+        "revoked_status": "REVOKED",
+        "next_mcp_call": "tools/call search_tools",
+        "next_mcp_is_error": true,
+        "next_mcp_error_code": "DELEGATION_GRANT_INVALID",
+        "token_reused": true
+      }
+    },
+    {
+      "id": "RA-AC-29-15",
+      "check": "撤销授权后的错误契约与既有下载引用拒绝",
+      "result": "PASS",
+      "key_response_summary": {
+        "raw_mcp_http_status": 200,
+        "raw_mcp_business_error_header": "1",
+        "raw_mcp_error_code": "DELEGATION_GRANT_INVALID",
+        "existing_download_http_status": 403,
+        "existing_download_error_code": "DELEGATION_GRANT_INVALID"
+      }
+    },
+    {
+      "id": "RA-AC-29-16",
+      "check": "验证结束后停止自有 uvicorn 并释放 8034",
+      "result": "PASS",
+      "key_response_summary": {
+        "uvicorn_started": true,
+        "port_before_cleanup": true,
+        "already_exited": false,
+        "exit_code": 1,
+        "port_after_cleanup": false,
+        "port_8034_free": true
+      }
+    }
+  ],
+  "limitations": [
+    "Single uvicorn worker on localhost without TLS or reverse proxy.",
+    "The official SDK uses a stateless Streamable HTTP JSON response path; server-initiated SSE, session resumption, and sampling are not offered by this endpoint and were not tested.",
+    "Developer mode is enabled only for application/grant setup through dev-login; MCP calls themselves use X-App-Key and X-Delegation-Token.",
+    "The official SDK's current handshake version is recorded; raw httpx probes cover the supported 2024-11-05 version and unknown-version fallback."
+  ]
+}

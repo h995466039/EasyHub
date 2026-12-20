@@ -9,7 +9,7 @@ export const parents: Partial<Record<Domain, Domain>> = Object.assign(Object.cre
 export const areas = ['综合办公','网络运维','园区网络','数据处理','监控调度'] as const
 export type Area = string
 export type AreaItem = {id:Area; title:string; icon:number}
-export const audiences = {OWNER_ONLY:'仅本团队', OWNER_TREE:'本团队及下级', SELECTED:'指定团队', ORG:'全组织'} as const
+export const audiences = {OWNER_ONLY:'本部门直接共享', OWNER_TREE:'本部门及下级', SELECTED:'指定部门', ORG:'全组织'} as const
 export type Audience = keyof typeof audiences
 export type Manifest = { environment:string; access:string; fields:string[] }
 export const extraFields: Record<Kind, string[]> = {
@@ -43,6 +43,11 @@ export type ApiEntryMeta = {
   authorDepartment?: string
   checkSummary?: import('./api/types').ApiCheckSummary
 }
+export type DraftSourceSnapshot = {
+  type: 'URL' | 'FILE' | ''
+  url: string
+  artifactId: string
+}
 export type DraftApiMeta = {
   toolId: string
   versionId: string
@@ -50,6 +55,12 @@ export type DraftApiMeta = {
   etag: string
   artifactId?: string
   artifactName?: string
+  initialSource?: DraftSourceSnapshot
+  inheritedSource?: boolean
+  sourceConfirmed?: boolean
+  requiresSourceConfirmation?: boolean
+  requiresChangeNote?: boolean
+  returnedReason?: string
 }
 export type Entry = {
   id: string; name: string; kind: Kind; desc: string; icon: string; tags: string[]; author: number;
@@ -76,7 +87,7 @@ export type Draft = {
   id:string; uid:number; targetId?:string; time:number; step:number; kind:Kind; name:string; version:string;
   desc:string; instructions:string; tags:string; area:Area; manifest:Manifest;
   mode:'url'|'file'; url:string; file?:Extract<FileSource,{kind:'file'}>; audience:Audience; targets:Domain[];
-  reason?: string;
+  changeNote?:string; sourceConfirmed?:boolean; reason?: string;
   api?: DraftApiMeta
 }
 export type Hub = { uid: number; entries: Entry[]; notices: Notice[]; drafts?:Draft[]; org?:Organization; catalog?:AreaItem[]; redirects?:Record<string,string> }
@@ -170,3 +181,13 @@ export function safeUrl(input: string) {
 export function number(n: number) { return n.toLocaleString('en-US') }
 export function compact(n: number) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n) }
 export function date(n: number) { return new Date(n).toLocaleDateString('zh-CN') }
+export function formatMetricValue(value: unknown, metric?: string) {
+  if (value === null || value === undefined || value === '') return '—'
+  if (typeof value === 'number') {
+    if (metric === 'rating_avg') return value.toFixed(1)
+    return Number.isInteger(value)
+      ? value.toLocaleString('zh-CN')
+      : value.toLocaleString('zh-CN', { maximumFractionDigits: 4 })
+  }
+  return String(value)
+}

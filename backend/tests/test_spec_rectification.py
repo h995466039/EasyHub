@@ -92,7 +92,7 @@ def test_dual_assignment_review_queue_detail_decision_and_audit(api, app):
         session.close()
 
 
-def test_audience_summary_distinguishes_direct_and_inherited(api):
+def test_audience_summary_reports_strict_policy_without_inherited_readers(api):
     api.login("p_zhou")
     detail = api.get("/tools/t_sheet").json()
     summary = detail["audience"]["summary"]
@@ -100,10 +100,12 @@ def test_audience_summary_distinguishes_direct_and_inherited(api):
     direct_ids = {item["id"] for item in summary["direct_departments"]}
     inherited_ids = {item["id"] for item in summary["inherited_departments"]}
     assert direct_ids == {"dep_dev", "dep_ops"}
-    assert "dep_root" in inherited_ids
+    assert inherited_ids == set()
     assert "dep_fin" not in direct_ids | inherited_ids
-    assert summary["has_inherited_readers"] is True
-    assert summary["inherited_label"]
+    assert summary["policy_version"] == "D1-strict-v1"
+    assert summary["inheritance_policy"] == "strict"
+    assert summary["has_inherited_readers"] is False
+    assert summary["inherited_label"] == ""
     assert summary["approval_scope"]["kind"] == "ROOT"
 
     card = next(
@@ -111,6 +113,29 @@ def test_audience_summary_distinguishes_direct_and_inherited(api):
         if item["id"] == "t_sheet"
     )
     assert card["audience_summary"]["direct_departments"]
+
+
+def test_tool_list_compacts_org_audience_while_detail_keeps_full_lists(api):
+    api.login("p_zhou")
+    card = next(
+        item
+        for item in api.get("/tools", params={"limit": 100}).json()["items"]
+        if item["id"] == "t_figma"
+    )
+    summary = card["audience_summary"]
+    assert summary["mode"] == "ORG"
+    assert summary["direct_label"] == "全组织"
+    assert summary["approval_scope"]["kind"] == "ROOT"
+    assert "direct_departments" not in summary
+    assert "inherited_departments" not in summary
+
+    detail = api.get("/tools/t_figma").json()
+    detail_summary = detail["audience"]["summary"]
+    assert detail_summary["mode"] == "ORG"
+    assert detail_summary["direct_label"] == "全组织"
+    assert "direct_departments" not in detail_summary
+    assert "inherited_departments" not in detail_summary
+    assert detail["audience"]["departments"]
 
 
 def test_version_draft_does_not_mutate_listed_snapshot_until_approval(api):
@@ -138,12 +163,26 @@ def test_version_draft_does_not_mutate_listed_snapshot_until_approval(api):
     assert "maintainer" in sheet["relations"]
 
     preview = api.post(f"/versions/{version_id}/submit-preview").json()
-    assert preview["can_submit"] is True
+    assert preview["can_submit"] is False
+    assert {"CHANGE_NOTE_REQUIRED", "SOURCE_CONFIRMATION_REQUIRED"} <= {
+        blocker["code"] for blocker in preview["blockers"]
+    }
+    patched = api.patch(
+        f"/versions/{version_id}",
+        headers={"If-Match": etag(1)},
+        json={
+            "confirm_inherited_source": True,
+            "change_note": "更新名称与摘要",
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    preview = api.post(f"/versions/{version_id}/submit-preview").json()
+    assert preview["can_submit"] is True, preview["blockers"]
     changed_fields = {change["field"] for change in preview["changes"]}
-    assert {"name", "summary"} <= changed_fields
+    assert {"name", "summary", "change_note"} <= changed_fields
     submitted = api.post(
         f"/versions/{version_id}/submit",
-        headers={"If-Match": etag(1)},
+        headers={"If-Match": etag(2)},
         json={"preview_id": preview["preview_id"]},
     )
     assert submitted.status_code == 200, submitted.text
@@ -314,16 +353,25 @@ def test_ownership_change_preview_requires_explicit_confirmation(api):
 
 def test_transfer_return_marks_transfer_returned_and_notifies(api):
     api.login("p_shen")
-    created = api.post(
+    payload = {
+        "new_department_id": "dep_ops",
+        "new_maintainer_id": "p_sun",
+        "audience": {"mode": "OWNER_ONLY"},
+        "reason": "测试移交退回",
+    }
+    preview = api.post(
+        "/tools/t_sheet/transfer-preview",
+        headers={"X-Assignment-Id": "a_shen_admin"},
+        json=payload,
+    )
+    assert preview.status_code == 200, preview.text
+    created_response = api.post(
         "/tools/t_sheet/transfers",
         headers={"X-Assignment-Id": "a_shen_admin"},
-        json={
-            "new_department_id": "dep_ops",
-            "new_maintainer_id": "p_sun",
-            "audience": {"mode": "OWNER_ONLY"},
-            "reason": "测试移交退回",
-        },
-    ).json()
+        json={**payload, "preview_id": preview.json()["preview_id"]},
+    )
+    assert created_response.status_code == 201, created_response.text
+    created = created_response.json()
     transfer_id = created["id"]
     api.login("p_lin")
     sender = api.post(
@@ -457,15 +505,22 @@ def test_domain_distribution_empty_and_uncategorized(api, app):
 
 def test_transfer_list_detail_and_double_confirmation_visibility(api):
     api.login("p_shen")
+    payload = {
+        "new_department_id": "dep_ops",
+        "new_maintainer_id": "p_sun",
+        "audience": {"mode": "OWNER_ONLY"},
+        "reason": "列表接口验证",
+    }
+    preview = api.post(
+        "/tools/t_sheet/transfer-preview",
+        headers={"X-Assignment-Id": "a_shen_admin"},
+        json=payload,
+    )
+    assert preview.status_code == 200, preview.text
     created = api.post(
         "/tools/t_sheet/transfers",
         headers={"X-Assignment-Id": "a_shen_admin"},
-        json={
-            "new_department_id": "dep_ops",
-            "new_maintainer_id": "p_sun",
-            "audience": {"mode": "OWNER_ONLY"},
-            "reason": "列表接口验证",
-        },
+        json={**payload, "preview_id": preview.json()["preview_id"]},
     )
     assert created.status_code == 201, created.text
     transfer_id = created.json()["id"]
@@ -509,22 +564,34 @@ def test_transfer_list_detail_and_double_confirmation_visibility(api):
 
 def test_application_owner_cannot_self_expand_grant_scope_or_audience(api):
     api.login("p_he")
-    escalated = api.post(
-        "/applications/app_1/grants",
-        json={"scopes": ["tools.read", "statistics.read"], "audience": {"mode": "OWNER_ONLY"}},
+    pending = api.post(
+        "/applications/app_1/grant-requests",
+        json={
+            "scopes": ["tools.read", "statistics.read"],
+            "audience": {"mode": "OWNER_ONLY"},
+            "purpose": "申请扩大范围",
+        },
     )
-    assert escalated.status_code == 403
-    assert escalated.json()["code"] == "GRANT_ESCALATION_FORBIDDEN"
-    broad = api.post(
+    assert pending.status_code == 201, pending.text
+    assert pending.json()["state"] == "PENDING"
+    self_decision = api.post(
         "/applications/app_1/grants",
-        json={"scopes": ["tools.read"], "audience": {"mode": "ORG"}},
+        headers={
+            "X-Assignment-Id": "a_he_app",
+            "If-Match": pending.json()["etag"],
+        },
+        json={"request_id": pending.json()["id"]},
     )
-    assert broad.status_code == 403
-    allowed = api.post(
-        "/applications/app_1/grants",
-        json={"scopes": ["tools.read"], "audience": {"mode": "OWNER_ONLY"}},
+    assert self_decision.status_code == 403
+    assert self_decision.json()["code"] == "APP_GRANT_APPROVAL_FORBIDDEN"
+    grants = api.get("/applications/app_1/grants").json()["items"]
+    assert all(
+        not (
+            row["status"] == "ACTIVE"
+            and "statistics.read" in row["scopes"]
+        )
+        for row in grants
     )
-    assert allowed.status_code == 201, allowed.text
 
 
 def test_usage_exception_queue_and_resolution(api, app):
@@ -537,12 +604,14 @@ def test_usage_exception_queue_and_resolution(api, app):
         "tool_id": "t_sheet",
         "version_id": "v_12",
         "type": "USE_SUCCEEDED",
-        "person_id": "p_xu",
         "occurred_at": (datetime.now(timezone.utc) - timedelta(days=10)).isoformat(),
     }
     created = api.client.post(
         "/api/v1/usage-events",
-        headers={"X-App-Key": "eh_demo_app_key_1"},
+        headers={
+            "X-App-Key": "eh_demo_app_key_1",
+            "X-Delegated-Person": "p_new",
+        },
         json=delayed_body,
     )
     assert created.status_code == 202
@@ -571,11 +640,11 @@ def test_usage_exception_queue_and_resolution(api, app):
     assert accepted.status_code == 200, accepted.text
     body = accepted.json()
     assert body["status"] == "accepted"
-    assert body["consumer_dept_id"] == "dep_ops"
+    assert body["consumer_dept_id"] == "dep_dev"
     assert body["scored"] is True
     caused = [
         entry for entry in score_entries(app, tool_id="t_sheet", reason="FIRST_USE")
-        if entry.cause_id == "first_use:t_sheet:p_xu"
+        if entry.cause_id == "first_use:t_sheet:p_new"
     ]
     assert len(caused) == 1
     assert caused[0].department_id == "dep_dev"
@@ -714,12 +783,39 @@ def test_admin_role_policy_round_trip_accepts_app_manage_permission(api):
     app_id = created.json()["id"]
     assert created.json()["revision"] == 1
     assert api.post(f"/applications/{app_id}/pause").status_code == 428
-    paused = api.post(
+    not_approved = api.post(
         f"/applications/{app_id}/pause",
         headers={"If-Match": created.json()["etag"]},
     )
-    assert paused.status_code == 200 and paused.json()["revision"] == 2
+    assert not_approved.status_code == 409
+    request = api.post(
+        f"/applications/{app_id}/grant-requests",
+        json={
+            "scopes": ["tools.read"],
+            "audience": {"mode": "OWNER_ONLY"},
+            "purpose": "生命周期回归",
+        },
+    )
+    assert request.status_code == 201, request.text
+    api.login("p_shen")
+    approved = api.post(
+        f"/applications/{app_id}/grants",
+        headers={
+            "X-Assignment-Id": "a_shen_admin",
+            "If-Match": request.json()["etag"],
+        },
+        json={"request_id": request.json()["id"]},
+    )
+    assert approved.status_code == 201, approved.text
+    assert approved.json()["application_revision"] == 2
+    api.login("p_he")
+    paused = api.post(
+        f"/applications/{app_id}/pause",
+        headers={"If-Match": approved.json()["application_etag"]},
+    )
+    assert paused.status_code == 200 and paused.json()["revision"] == 3
     stale = api.post(
-        f"/applications/{app_id}/resume", headers={"If-Match": created.json()["etag"]}
+        f"/applications/{app_id}/resume",
+        headers={"If-Match": approved.json()["application_etag"]},
     )
     assert stale.status_code == 412

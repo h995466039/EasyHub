@@ -1,22 +1,30 @@
-"""Generate a repeatable scale fixture for the 200-concurrency load test.
+"""Generate a repeatable scale fixture for the root spec §10 load baseline.
 
 Usage:
-    python scripts/seed_scale.py --db e2e/scale.db --users 400 --tools 1000 --facts 100000
+    python scripts/seed_scale.py --db-url mysql+pymysql://... \
+        --users 10000 --departments 100 --tools 10000 --facts 1000000
+
+Defaults match the root specification's pilot baseline: 10,000 people,
+100 scale departments, 10,000 tools and 1,000,000 usage facts.
 """
 
 from __future__ import annotations
 
 import argparse
 import random
+import sys
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import insert
+from sqlalchemy import insert, select
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import Settings
 from app.database import init_db, make_engine, make_session_factory
 from app.models import (
     Assignment,
+    Department,
     Favorite,
     Membership,
     Person,
@@ -26,8 +34,9 @@ from app.models import (
     ToolVersion,
     UsageFact,
 )
-from app.seed import DEV, OPS, ORG_ID, seed_all
+from app.seed import ORG_ID, seed_all
 from app.timeutil import now_utc
+from app.services.validation import normalize_key
 
 DOMAINS = ["domain_office", "domain_dev", "domain_design", "domain_data", "domain_ops"]
 KINDS = ["SKILL", "MCP", "UTILITY", "SCRIPT"]
@@ -52,11 +61,14 @@ def main() -> int:
         default=None,
         help="e.g. postgresql+psycopg://user:pass@host:5432/easyhub",
     )
-    parser.add_argument("--users", type=int, default=400)
-    parser.add_argument("--tools", type=int, default=1000)
-    parser.add_argument("--facts", type=int, default=100000)
+    parser.add_argument("--users", type=int, default=10000)
+    parser.add_argument("--departments", type=int, default=100)
+    parser.add_argument("--tools", type=int, default=10000)
+    parser.add_argument("--facts", type=int, default=1000000)
     parser.add_argument("--seed", type=int, default=20261213)
     args = parser.parse_args()
+    if args.users < 1 or args.tools < 1 or args.facts < 0 or args.departments < 1:
+        parser.error("users, tools and departments must be positive; facts cannot be negative")
 
     db_path = Path(args.db)
     if not db_path.is_absolute():
@@ -81,6 +93,49 @@ def main() -> int:
         seed_all(db, settings)
         print("base seed ready")
 
+        scale_departments = []
+        top_level_count = min(10, args.departments)
+        for index in range(args.departments):
+            if index < top_level_count:
+                parent_id = "__ROOT__"
+                name = f"压测一级部门{index + 1:02d}"
+            else:
+                parent_index = (index - top_level_count) % top_level_count
+                parent_id = f"scale_d_{parent_index:03d}"
+                name = f"压测团队{index - top_level_count + 1:03d}"
+            scale_departments.append(
+                {
+                    "id": f"scale_d_{index:03d}",
+                    "org_id": ORG_ID,
+                    "code": f"SCALE{index:03d}",
+                    "name": name,
+                    "normalized_name": normalize_key(name),
+                    "parent_id": parent_id,
+                    "path_ids": [],
+                    "status": "ACTIVE",
+                    "revision": 1,
+                    "created_at": now - timedelta(days=900),
+                    "updated_at": now - timedelta(days=900),
+                }
+            )
+        for row in scale_departments:
+            if row["parent_id"] == "__ROOT__":
+                row["parent_id"] = "dep_root"
+                row["path_ids"] = ["dep_root", row["id"]]
+            else:
+                row["path_ids"] = ["dep_root", row["parent_id"], row["id"]]
+        for batch in chunks(scale_departments, 1000):
+            db.execute(insert(Department), batch)
+        db.commit()
+        dept_path_map = {
+            row.id: list(row.path_ids or [row.id])
+            for row in db.scalars(
+                select(Department).where(Department.org_id == ORG_ID)
+            ).all()
+        }
+        scale_dept_ids = [row["id"] for row in scale_departments]
+        print(f"scale departments: {len(scale_departments)} (plus seeded organization tree)")
+
         people = []
         memberships = []
         assignments = []
@@ -88,7 +143,7 @@ def main() -> int:
         user_dept = {}
         for index in range(args.users):
             person_id = f"scale_p_{index:04d}"
-            dept = DEV if index % 2 == 0 else OPS
+            dept = scale_dept_ids[index % len(scale_dept_ids)]
             user_ids.append(person_id)
             user_dept[person_id] = dept
             people.append(
@@ -247,6 +302,7 @@ def main() -> int:
                     "person_id": tools[index]["creator_id"],
                     "tool_id": tool_id,
                     "department_id": owner,
+                    "department_path_ids": dept_path_map.get(owner, [owner]),
                     "reason": "FIRST_LISTED",
                     "delta": 20,
                     "rule_version": "v1",
@@ -259,19 +315,18 @@ def main() -> int:
         db.commit()
         print(f"score entries: {len(score_rows)}")
 
-        fact_rows = []
-        for index in range(args.facts):
-            tool_id = rng.choice(tool_ids)
-            owner, published = tool_meta[tool_id]
-            person_id = rng.choice(user_ids)
-            consumer = user_dept[person_id]
-            occurred = now - timedelta(
-                days=rng.randint(0, 29),
-                hours=rng.randint(0, 23),
-                minutes=rng.randint(0, 59),
-            )
-            fact_rows.append(
-                {
+        def fact_stream():
+            for index in range(args.facts):
+                tool_id = rng.choice(tool_ids)
+                owner, _published = tool_meta[tool_id]
+                person_id = rng.choice(user_ids)
+                consumer = user_dept[person_id]
+                occurred = now - timedelta(
+                    days=rng.randint(0, 29),
+                    hours=rng.randint(0, 23),
+                    minutes=rng.randint(0, 59),
+                )
+                yield {
                     "id": f"scale_fact_{index:07d}",
                     "org_id": ORG_ID,
                     "execution_id": f"scale_run_{index:07d}",
@@ -283,14 +338,16 @@ def main() -> int:
                     "occurred_at": occurred,
                     "provider_dept_id": owner,
                     "consumer_dept_id": consumer,
+                    "provider_path_ids": dept_path_map.get(owner, [owner]),
+                    "consumer_path_ids": dept_path_map.get(consumer, [consumer]),
                     "status": "accepted",
                     "payload": {},
                 }
-            )
-        for batch in chunks(fact_rows, 5000):
+
+        for batch in chunks(fact_stream(), 5000):
             db.execute(insert(UsageFact), batch)
         db.commit()
-        print(f"usage facts: {len(fact_rows)}")
+        print(f"usage facts: {args.facts}")
         print("scale fixture ready:", args.db_url or db_path)
         return 0
     finally:

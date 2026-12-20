@@ -251,6 +251,7 @@ def test_production_configuration_is_guarded(tmp_path):
         cookie_secure=True,
         seed_on_start=False,
         auto_create=False,
+        file_check_level="CONTENT",
         redis_url="redis://127.0.0.1:6379/0",
     )
     safe.validate()

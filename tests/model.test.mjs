@@ -1,12 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isVisible, canReview, contributors, points, sorted, safeUrl, score } from '../src/model.ts'
+import { isVisible, canReview, contributors, points, sorted, safeUrl, score, formatMetricValue } from '../src/model.ts'
 
 const employee = { role: '员工', domain: '路由器维护部' }
 const admin = { role: '部长', domain: '维护系统部' }
 const make = (props = {}) => ({
   id: 'test', status: '已上架', domain: '路由器维护部', limited: true, author: 0,
   base: { rating: 0, votes: 0, uses: 0, saves: 0 }, users: [], savers: [], reviews: [], ...props,
+})
+test('统计均分展示一位，空值与普通整数保持可读', () => {
+  assert.equal(formatMetricValue(3.6, 'rating_avg'), '3.6')
+  assert.equal(formatMetricValue(3.666, 'rating_avg'), '3.7')
+  assert.equal(formatMetricValue(null, 'rating_avg'), '—')
+  assert.equal(formatMetricValue(1234, 'effective_runs'), '1,234')
+  assert.equal(formatMetricValue(0.83333, 'coverage'), '0.8333')
 })
 test('可见性先于领域筛选，未通过的资源不进入集市', () => {
   const other = { ...employee, domain: '维护系统部' }

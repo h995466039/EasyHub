@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRightLeft, ChevronRight, CircleHelp, Inbox, Star, Download, Compass, FilePlus2, FilePenLine, Trash2, Plus, LoaderCircle } from 'lucide-vue-next'
 import { team } from './data'
 import { date, number, points, saves, sorted, sorts, stars, uses, visibility, type Entry, type Sort } from './model'
@@ -12,10 +12,16 @@ import RankNumber from './RankNumber.vue'
 const rankOrder = ref<Sort>('综合排序')
 const ranked = computed(() => sorted(scoped.value, rankOrder.value))
 const evaluated = computed(() => library.value.filter(e => e.reviews.some(r => r.uid === hub.uid) || e.api?.myReviewState === 'ACTIVE'))
-const tabs = ['我的发布','我维护','交接','草稿箱','我的收藏','我的评价'] as const
 const transfers = ref<ApiTransfer[]>([])
 const transfersLoading = ref(false)
 const transfersError = ref('')
+let transfersLoaded = false
+type SpaceTab = '我的发布' | '我维护' | '交接' | '草稿箱' | '我的收藏' | '我的评价'
+const tabs = computed<SpaceTab[]>(() => {
+  const items: SpaceTab[] = ['我的发布', '我维护', '草稿箱', '我的收藏', '我的评价']
+  if (!apiMode || transfers.value.length || space.value === '交接') items.splice(2, 0, '交接')
+  return items
+})
 async function loadTransfers() {
   if (!apiMode) return
   transfersLoading.value = true
@@ -23,12 +29,24 @@ async function loadTransfers() {
   try {
     const page = await listTransfers({ limit: 50 })
     transfers.value = page.items || []
+    transfersLoaded = true
   } catch (error) {
     transfersError.value = error instanceof Error ? error.message : '交接列表加载失败'
   } finally {
     transfersLoading.value = false
   }
 }
+async function preloadTransfers() {
+  if (!apiMode || transfersLoaded) return
+  try {
+    const page = await listTransfers({ limit: 50 })
+    transfers.value = page.items || []
+    transfersLoaded = true
+  } catch {
+    /* Keep the transfer tab hidden unless the user opens it explicitly. */
+  }
+}
+onMounted(() => { void preloadTransfers() })
 watch(() => space.value, value => {
   if (value === '交接' && apiMode) void loadTransfers()
 }, { immediate: true })

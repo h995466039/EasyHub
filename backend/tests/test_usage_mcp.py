@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from tests.utils import score_entries
 
 APP_KEY = {"X-App-Key": "eh_demo_app_key_1"}
+HUMAN_HEADERS = {**APP_KEY, "X-Delegated-Person": "p_liang"}
 
 
 def _event(**overrides) -> dict:
@@ -17,7 +18,6 @@ def _event(**overrides) -> dict:
         "version_id": "v_12",
         "type": "USE_SUCCEEDED",
         "occurred_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
-        "person_id": "p_liang",
     }
     body.update(overrides)
     return body
@@ -27,18 +27,22 @@ def test_usage_event_dedupe_and_first_use(api, app):
     api.logout()
     facts_before = len(score_entries(app, tool_id="t_sheet", reason="FIRST_USE"))
     body = _event()
-    first = api.client.post("/api/v1/usage-events", headers=APP_KEY, json=body)
+    first = api.client.post(
+        "/api/v1/usage-events", headers=HUMAN_HEADERS, json=body
+    )
     assert first.status_code == 201, first.text
     assert first.json()["duplicate"] is False
 
-    replay = api.client.post("/api/v1/usage-events", headers=APP_KEY, json=body)
+    replay = api.client.post(
+        "/api/v1/usage-events", headers=HUMAN_HEADERS, json=body
+    )
     assert replay.status_code == 200
     assert replay.json()["duplicate"] is True
     assert replay.json()["fact_id"] == first.json()["fact_id"]
 
     conflict = api.client.post(
         "/api/v1/usage-events",
-        headers=APP_KEY,
+        headers=HUMAN_HEADERS,
         json={**body, "version_id": "v_code"},
     )
     assert conflict.status_code == 409
@@ -46,8 +50,8 @@ def test_usage_event_dedupe_and_first_use(api, app):
 
     execution_conflict = api.client.post(
         "/api/v1/usage-events",
-        headers=APP_KEY,
-        json={**body, "event_id": "evt_test_2", "person_id": "p_sun"},
+        headers={**APP_KEY, "X-Delegated-Person": "p_new"},
+        json={**body, "event_id": "evt_test_2"},
     )
     assert execution_conflict.status_code == 409
     assert execution_conflict.json()["code"] == "EXECUTION_CONFLICT"
@@ -63,7 +67,9 @@ def test_usage_event_dedupe_and_first_use(api, app):
 def test_usage_event_audience_and_delay(api, app):
     api.logout()
     denied = api.client.post(
-        "/api/v1/usage-events", headers=APP_KEY, json=_event(person_id="p_wang")
+        "/api/v1/usage-events",
+        headers={**APP_KEY, "X-Delegated-Person": "p_wang"},
+        json=_event(),
     )
     assert denied.status_code == 403
     assert denied.json()["code"] == "OUT_OF_AUDIENCE"
@@ -75,7 +81,6 @@ def test_usage_event_audience_and_delay(api, app):
             event_id="evt_auto_1",
             execution_id="run_auto_1",
             type="AUTOMATION_RUN",
-            person_id=None,
         ),
     )
     assert automation.status_code == 201
@@ -83,11 +88,10 @@ def test_usage_event_audience_and_delay(api, app):
 
     delayed = api.client.post(
         "/api/v1/usage-events",
-        headers=APP_KEY,
+        headers={**APP_KEY, "X-Delegated-Person": "p_new"},
         json=_event(
             event_id="evt_delayed",
             execution_id="run_delayed",
-            person_id="p_xu",
             occurred_at=(datetime.now(timezone.utc) - timedelta(days=10)).isoformat(),
         ),
     )
@@ -96,12 +100,14 @@ def test_usage_event_audience_and_delay(api, app):
     assert not score_entries(
         app, tool_id="t_sheet", reason="FIRST_USE", person_id="p_lin"
     ) or all(
-        entry.cause_id != "first_use:t_sheet:p_xu"
+        entry.cause_id != "first_use:t_sheet:p_new"
         for entry in score_entries(app, tool_id="t_sheet", reason="FIRST_USE")
     )
 
     invalid_key = api.client.post(
-        "/api/v1/usage-events", headers={"X-App-Key": "wrong"}, json=_event()
+        "/api/v1/usage-events",
+        headers={"X-App-Key": "wrong", "X-Delegated-Person": "p_liang"},
+        json=_event(),
     )
     assert invalid_key.status_code == 401
 

@@ -1,0 +1,105 @@
+{
+  "generated_at": "2026-12-21T01:31:37+08:00",
+  "base_url": "http://127.0.0.1:8032",
+  "database": "MySQL",
+  "cache": "Redis",
+  "fixture": {
+    "users": 10021,
+    "departments": 104,
+    "tools": 10010,
+    "usage_facts": 1000013
+  },
+  "workers": 4,
+  "concurrency": 50,
+  "duration_seconds": 600.4,
+  "duration_target_seconds": 600,
+  "warmup_cycles": 5,
+  "sessions": 135,
+  "requests": 54537,
+  "rps": 90.8,
+  "success_rate": 100.0,
+  "latency_ms": {
+    "p50": 521.7,
+    "p95": 843.1,
+    "p99": 1222.0,
+    "max": 8414.0
+  },
+  "groups": {
+    "search": {
+      "target_p95_ms": 800.0,
+      "p95_ms": 819.4
+    },
+    "detail": {
+      "target_p95_ms": 800.0,
+      "p95_ms": 916.4
+    },
+    "dashboard": {
+      "target_p95_ms": 2000.0,
+      "p95_ms": 783.0
+    }
+  },
+  "baseline": {
+    "passed": false,
+    "enforced": true,
+    "checks": {
+      "duration_at_least_600_seconds": true,
+      "concurrency_at_least_50": true,
+      "fixture_users_at_least_10000": true,
+      "fixture_departments_at_least_100": true,
+      "fixture_tools_at_least_10000": true,
+      "fixture_facts_at_least_1000000": true,
+      "search_p95_within_800ms": false,
+      "detail_p95_within_800ms": false,
+      "dashboard_p95_within_2000ms": true,
+      "success_rate_at_least_99_percent": true
+    }
+  },
+  "status_counts": {
+    "200": 54537
+  },
+  "endpoints": {
+    "department_dashboard": {
+      "requests": 5523,
+      "errors": 0,
+      "p50_ms": 484.1,
+      "p95_ms": 755.4,
+      "p99_ms": 919.5
+    },
+    "me": {
+      "requests": 6313,
+      "errors": 0,
+      "p50_ms": 497.6,
+      "p95_ms": 773.8,
+      "p99_ms": 940.0
+    },
+    "rankings": {
+      "requests": 1770,
+      "errors": 0,
+      "p50_ms": 485.3,
+      "p95_ms": 798.5,
+      "p99_ms": 3072.3
+    },
+    "statistics": {
+      "requests": 7187,
+      "errors": 0,
+      "p50_ms": 511.6,
+      "p95_ms": 806.8,
+      "p99_ms": 1083.7
+    },
+    "tool_detail": {
+      "requests": 12756,
+      "errors": 0,
+      "p50_ms": 594.4,
+      "p95_ms": 916.4,
+      "p99_ms": 1108.6
+    },
+    "tools_list": {
+      "requests": 20988,
+      "errors": 0,
+      "p50_ms": 508.7,
+      "p95_ms": 819.4,
+      "p99_ms": 2052.9
+    }
+  },
+  "errors": []
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from fastapi import Depends, Request
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.orm import Session as OrmSession
 
 from .config import Settings
@@ -23,6 +24,11 @@ def get_db(request: Request) -> Iterator[OrmSession]:
     if factory is None:  # pragma: no cover - app factory always sets this
         factory = make_session_factory(request.app.state.engine)
     db = factory()
+    settings = getattr(request.app.state, "settings", None)
+    if settings is not None:
+        db.info["audience_inheritance_policy"] = getattr(
+            settings, "audience_inheritance_policy", "strict"
+        )
     try:
         yield db
     finally:
@@ -67,3 +73,33 @@ def request_assignment_id(request: Request) -> str | None:
 
 def require_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", "req_unknown")
+
+
+def validate_query_params(request: Request) -> None:
+    """Reject query parameters that are not declared by the matched route."""
+    route = request.scope.get("route")
+    dependant = getattr(route, "dependant", None)
+    if dependant is None:
+        return
+    allowed = set()
+    stack = [dependant]
+    while stack:
+        current = stack.pop()
+        allowed.update(param.alias for param in current.query_params)
+        stack.extend(current.dependencies)
+    unknown = sorted(
+        key for key in request.query_params.keys() if key not in allowed
+    )
+    if not unknown:
+        return
+    raise RequestValidationError(
+        [
+            {
+                "type": "extra_forbidden",
+                "loc": ("query", key),
+                "msg": "不支持的查询参数。",
+                "input": request.query_params.get(key),
+            }
+            for key in unknown
+        ]
+    )

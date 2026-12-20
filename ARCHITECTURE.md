@@ -425,7 +425,7 @@ sequenceDiagram
     A-->>U: FileResponse (no-store)
 ```
 
-应用下载使用 `X-App-Key`；委托用户用 `X-Delegated-Person`；应用授权 scope 必须包含 `tools.download`。
+应用下载使用 `X-App-Key`；委托用户使用本人领取、仅存哈希且绑定单一 grant 的 `X-Delegation-Token`，兑换内容时重新校验令牌、人员、应用、grant、受众与 `downloads.delegation_id`；应用授权 scope 必须包含 `tools.download`。只有开发/测试模式保留 `X-Delegated-Person` 兼容。
 
 ### 5.5 使用事实 → 积分
 
@@ -434,8 +434,8 @@ sequenceDiagram
     participant App as External App
     participant A as API
     participant D as MySQL
-    App->>A: POST /usage-events (X-App-Key)
-    A->>D: 校验 application/scope/person/tool/version
+    App->>A: POST /usage-events (X-App-Key + X-Delegation-Token)
+    A->>D: validate application, grant, token and required scope
     A->>D: INSERT usage_facts (event/execution 唯一)
     alt 首次有效使用
         A->>D: INSERT score_causes ON CONFLICT DO NOTHING
@@ -444,7 +444,7 @@ sequenceDiagram
     A-->>App: 201/200 duplicate
 ```
 
-- 事实去重：`(org, app, event_id)` 与 `(org, tool, execution_id, type)`。
+- 事实去重：`(org, app, event_id)` 与跨来源 `(org, tool, execution_id)`；不同类型的历史重复由迁移生成冲突清单并进入核查，不静默合并或删除。
 - 积分去重：`score_causes` 唯一，赢家写账本，输家不写。
 - 撤收藏/降星/撤评：关闭 cause + 负向 `score_entries`；重新收藏/好评可重开 cause。
 
@@ -457,11 +457,11 @@ sequenceDiagram
 
 ### 5.7 开放平台
 
-- `POST /applications` 创建应用，key 只返回一次；
-- `POST /applications/{id}/grants` 授权 scope/audience/有效期；
-- 应用请求 `X-App-Key`，`AppRequestLogMiddleware` 写请求日志；
-- `GET /applications/{id}/tools` 按应用受众过滤；
-- `POST .../downloads` + `X-Delegated-Person`；
+- `POST /applications` 只登记 `PENDING` 应用；`POST /applications/{id}/grant-requests` 申请 scope/audience/委托方式/期限/用途，独立审批人通过 `POST /applications/{id}/grants` 批准或 `POST /grant-requests/{id}/return` 退回；
+- 获批后 `POST /applications/{id}/rotate-key` 由负责人凭 `If-Match` 一次性领取 `api_key`；幂等重放不再返回凭据；
+- 应用请求使用 `X-App-Key`，`AppRequestLogMiddleware` 只把经核验的委托令牌主体写入请求日志；
+- `GET /applications/{id}/tools` 按应用受众与委托资格的交集过滤；
+- `POST /applications/{id}/delegation-tokens` 由本人领取一次性返回的 `X-Delegation-Token`（数据库只存哈希，绑定单一 grant）；`POST .../downloads` 与 `/usage-events` 使用该令牌并在每次调用、每次兑换时重验；
 - 工作台应用指标读 `AppRequestLog`。
 
 ---

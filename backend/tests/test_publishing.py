@@ -228,15 +228,23 @@ def test_artifact_type_rejected(api):
 
 def test_transfer_requires_both_confirmations_and_review(api):
     api.login("p_shen")
+    payload = {
+        "new_department_id": "dep_ops",
+        "new_maintainer_id": "p_sun",
+        "audience": {"mode": "OWNER_ONLY"},
+        "reason": "团队重组",
+    }
+    preview = api.post(
+        "/tools/t_sheet/transfer-preview",
+        headers={"X-Assignment-Id": "a_shen_admin"},
+        json=payload,
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["can_submit"] is True
     created = api.post(
         "/tools/t_sheet/transfers",
         headers={"X-Assignment-Id": "a_shen_admin"},
-        json={
-            "new_department_id": "dep_ops",
-            "new_maintainer_id": "p_sun",
-            "audience": {"mode": "OWNER_ONLY"},
-            "reason": "团队重组",
-        },
+        json={**payload, "preview_id": preview.json()["preview_id"]},
     )
     assert created.status_code == 201, created.text
     transfer = created.json()

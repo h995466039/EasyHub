@@ -66,10 +66,21 @@ def active_membership(
     return rows[0] if rows else None
 
 
-def primary_department(db: OrmSession, person: Person, at: datetime | None = None) -> Department | None:
+def primary_department(
+    db: OrmSession,
+    person: Person,
+    at: datetime | None = None,
+    *,
+    departments: list[Department] | None = None,
+) -> Department | None:
     membership = active_membership(db, person.id, at, person.org_id)
     if membership is None:
         return None
+    if departments is not None:
+        return next(
+            (row for row in departments if row.id == membership.department_id),
+            None,
+        )
     return db.get(Department, membership.department_id)
 
 
@@ -202,22 +213,51 @@ def assignment_has_permission(
 
 
 def _assignment_pairs(db: OrmSession, person: Person) -> list[tuple[Assignment, Role]]:
-    assignments = active_assignments(db, person.id, person.org_id)
-    roles = roles_by_id(db, assignments)
-    pairs: list[tuple[Assignment, Role]] = []
-    for assignment in assignments:
-        role = roles.get(assignment.role_id)
-        if active_role(role):
-            pairs.append((assignment, role))  # type: ignore[arg-type]
-    return pairs
+    moment = now_utc()
+    rows = db.execute(
+        select(Assignment, Role)
+        .join(Role, Role.id == Assignment.role_id)
+        .where(
+            Assignment.org_id == person.org_id,
+            Assignment.person_id == person.id,
+            Assignment.valid_from <= moment,
+            or_(Assignment.valid_to.is_(None), Assignment.valid_to > moment),
+            Assignment.revoked_at.is_(None),
+        )
+        .order_by(Assignment.id)
+    ).all()
+    return [
+        (assignment, role)
+        for assignment, role in rows
+        if active_role(role)
+    ]
 
 
 def permission_keys_for(db: OrmSession, person: Person) -> list[str]:
     keys: list[str] = []
-    for _assignment, role in _assignment_pairs(db, person):
-        for key in role.permission_keys:
+    for assignment, role in _assignment_pairs(db, person):
+        for key in effective_capabilities(assignment, role):
             if key not in keys:
                 keys.append(key)
+    return keys
+
+
+def permission_keys_for_department(
+    db: OrmSession,
+    person: Person,
+    department_id: str,
+    *,
+    departments: list[Department] | None = None,
+) -> set[str]:
+    rows = (
+        departments
+        if departments is not None
+        else orgtree.all_departments(db, person.org_id)
+    )
+    keys: set[str] = set()
+    for assignment, role in _assignment_pairs(db, person):
+        if assignment_covers_department(db, assignment, department_id, rows):
+            keys.update(effective_capabilities(assignment, role))
     return keys
 
 
@@ -517,10 +557,16 @@ def audience_departments(
     selected_ids: list[str] | None = None,
     departments: list[Department] | None = None,
 ) -> set[str]:
-    owner = db.get(Department, owner_dept_id)
-    if owner is None:
-        return set()
-    if departments is None:
+    if departments is not None:
+        owner = next(
+            (row for row in departments if row.id == owner_dept_id), None
+        )
+        if owner is None:
+            return set()
+    else:
+        owner = db.get(Department, owner_dept_id)
+        if owner is None:
+            return set()
         departments = orgtree.all_departments(db, owner.org_id)
     if mode == "OWNER_ONLY":
         return {owner_dept_id}
@@ -541,31 +587,42 @@ def department_visible_under(
     viewer_dept_id: str | None,
     departments: list[Department] | None = None,
 ) -> bool:
-    """Department-tree visibility: ancestors see everything their descendants see.
+    """Resolve read access under the configured D1 policy.
 
-    A viewer department can access a resource when its subtree intersects the
-    resource's audience departments. This makes visibility top-down (the root
-    department sees the whole tree; a parent department sees its children) while
-    keeping audience rules (OWNER_ONLY / OWNER_TREE / SELECTED / ORG) intact.
+    The root-spec baseline is strict: only departments explicitly in the
+    audience can read. ``inherit`` is an isolated policy alternative where
+    ancestors of direct readers also see the resource. Neither policy grants
+    descendants access merely because a parent department is selected.
     """
     if not viewer_dept_id:
         return False
-    owner = next(
-        (row for row in departments or [] if row.id == owner_dept_id), None
-    )
-    if owner is None:
-        owner = db.get(Department, owner_dept_id)
-    if owner is None:
-        return False
     if departments is None:
+        owner = db.get(Department, owner_dept_id)
+        if owner is None:
+            return False
         departments = orgtree.all_departments(db, owner.org_id)
     if mode == "ORG":
-        return True
+        return any(
+            row.id == viewer_dept_id and row.status == "ACTIVE"
+            for row in departments
+        )
+    owner = next(
+        (row for row in departments if row.id == owner_dept_id), None
+    )
+    if owner is None:
+        return False
     targets = audience_departments(
         db, mode, owner_dept_id, selected_ids, departments=departments
     )
-    viewer_subtree = orgtree.subtree_ids(departments, viewer_dept_id)
-    return bool(targets & viewer_subtree)
+    if viewer_dept_id in targets:
+        return True
+    policy = getattr(db, "info", {}).get("audience_inheritance_policy", "strict")
+    if policy != "inherit":
+        return False
+    return any(
+        viewer_dept_id in orgtree.ancestor_ids(departments, target, include_self=False)
+        for target in targets
+    )
 
 
 def is_tool_owner(tool: Tool, person: Person) -> bool:
@@ -611,47 +668,119 @@ def version_visible(
     department: Department | None = None,
     departments: list[Department] | None = None,
 ) -> bool:
-    if person.id == tool.maintainer_id:
-        return True
+    """Whether a viewer may read a specific approved version.
+
+    The current approved version follows the current audience. A superseded
+    historical version requires both the current tool audience and the
+    audience approved at its own publication time; a later transfer cannot
+    silently widen an older snapshot.
+    """
     if version.state != "APPROVED":
         return False
     if not tool_visible(db, tool, person, department, departments):
         return False
+    if version.id == tool.current_version_id:
+        return True
     if department is None:
         department = primary_department(db, person)
     if department is None:
         return False
+    audience_owner_id = version_audience_owner(db, tool, version)
     return department_visible_under(
         db,
         version.audience_mode,
-        tool.owner_dept_id,
+        audience_owner_id,
         list(version.audience_department_ids or []),
         department.id,
         departments,
     )
 
 
+def version_audience_owner(db: OrmSession, tool: Tool, version) -> str:
+    """Return the asset department relative to which a version was approved."""
+    from ..models import OwnershipHistory
+
+    moment = getattr(version, "published_at", None)
+    if version.state != "APPROVED" or moment is None:
+        return tool.owner_dept_id
+    row = db.scalars(
+        select(OwnershipHistory)
+        .where(
+            OwnershipHistory.tool_id == tool.id,
+            OwnershipHistory.valid_from <= moment,
+            or_(OwnershipHistory.valid_to.is_(None), OwnershipHistory.valid_to > moment),
+        )
+        .order_by(OwnershipHistory.valid_from.desc())
+    ).first()
+    return row.owner_dept_id if row is not None else tool.owner_dept_id
+
+
 # --- approvals -----------------------------------------------------------
 
 
 def approval_scope_for_audience(
-    db: OrmSession, org_id: str, owner_dept_id: str, mode: str, selected_ids: list[str] | None
+    db: OrmSession,
+    org_id: str,
+    owner_dept_id: str,
+    mode: str,
+    selected_ids: list[str] | None,
+    *,
+    departments: list[Department] | None = None,
+    targets: set[str] | None = None,
 ) -> tuple[str, str, str]:
-    departments = orgtree.all_departments(db, org_id)
-    targets = audience_departments(db, mode, owner_dept_id, selected_ids)
-    node_id = orgtree.lca(departments, targets) or owner_dept_id
-    node = db.get(Department, node_id)
+    rows = departments if departments is not None else orgtree.all_departments(db, org_id)
+    index = orgtree.index(rows)
+    if targets is None:
+        targets = audience_departments(db, mode, owner_dept_id, selected_ids, rows)
+    else:
+        targets = set(targets)
+    policy = getattr(db, "info", {}).get("audience_inheritance_policy", "strict")
+    if policy == "inherit" and mode != "ORG":
+        effective = set(targets)
+        for target_id in targets:
+            effective.update(
+                orgtree._ancestor_ids(index, target_id, include_self=False)
+            )
+        targets = {
+            item
+            for item in effective
+            if item in index and index[item].status == "ACTIVE"
+        }
+    node_id = orgtree.lca(rows, targets) or owner_dept_id
+    node = index.get(node_id) or db.get(Department, node_id)
     if node is None:
         node_id = owner_dept_id
-        node = db.get(Department, owner_dept_id)
-    root = orgtree.root_department(departments)
+        node = index.get(owner_dept_id) or db.get(Department, owner_dept_id)
+    root = orgtree.root_department(rows)
     if node is not None and root is not None and node.id == root.id:
         return "ROOT", node.id, "全组织"
     return "DEPARTMENT", node_id, node.name if node else "未命名范围"
 
 
-def _audience_dept_items(departments: list[Department], ids: set[str]) -> list[dict]:
-    rows = orgtree.index(departments)
+def _audience_dept_items(
+    departments: list[Department],
+    ids: set[str],
+    *,
+    index: dict[str, Department] | None = None,
+) -> list[dict]:
+    rows = index if index is not None else orgtree.index(departments)
+    path_cache: dict[str, str] = {}
+
+    def path_label(dept_id: str) -> str:
+        cached = path_cache.get(dept_id)
+        if cached is not None:
+            return cached
+        names: list[str] = []
+        current = rows.get(dept_id)
+        seen: set[str] = set()
+        while current is not None and current.id not in seen:
+            seen.add(current.id)
+            names.append(current.name)
+            current = rows.get(current.parent_id) if current.parent_id else None
+        label = " / ".join(reversed(names))
+        path_cache[dept_id] = label
+        return label
+
     items = []
     for dept_id in ids:
         row = rows.get(dept_id)
@@ -661,7 +790,7 @@ def _audience_dept_items(departments: list[Department], ids: set[str]) -> list[d
             {
                 "id": row.id,
                 "name": row.name,
-                "path_label": " / ".join(orgtree.path_labels(departments, row.id)),
+                "path_label": path_label(row.id),
             }
         )
     items.sort(key=lambda item: item["path_label"])
@@ -676,33 +805,78 @@ def audience_summary(
     *,
     revision: int = 1,
     departments: list[Department] | None = None,
+    include_department_lists: bool = True,
 ) -> dict:
-    """Single source of truth for shared-reader cards, previews and details.
-
-    D1 pilot policy: readers are direct audience departments plus their
-    ancestors (upper-level inheritance). Approval scope is computed from the
-    direct audience only; inherited readers are shown explicitly so nobody
-    mistakes an ancestor's read access for an approval right or a share target.
-    """
-    owner = db.get(Department, owner_dept_id)
+    """Single source of truth for shared-reader cards, previews and details."""
+    if departments is None:
+        owner_row = db.get(Department, owner_dept_id)
+        rows = orgtree.all_departments(db, owner_row.org_id) if owner_row is not None else []
+    else:
+        rows = departments
+    index = orgtree.index(rows)
+    owner = index.get(owner_dept_id) or db.get(Department, owner_dept_id)
     org_id = owner.org_id if owner is not None else ""
-    rows = departments if departments is not None else orgtree.all_departments(db, org_id)
+    policy = getattr(db, "info", {}).get("audience_inheritance_policy", "strict")
+    if mode == "ORG" and not include_department_lists:
+        root = orgtree.root_department(rows)
+        if root is not None:
+            scope_kind, scope_id, scope_label = "ROOT", root.id, "全组织"
+        else:
+            scope_kind, scope_id, scope_label = approval_scope_for_audience(
+                db,
+                org_id,
+                owner_dept_id,
+                mode,
+                selected_ids,
+                departments=rows,
+                targets={owner_dept_id},
+            )
+        return {
+            "policy_version": "D1-inherit-v1" if policy == "inherit" else "D1-strict-v1",
+            "inheritance_policy": "inherit" if policy == "inherit" else "strict",
+            "mode": mode,
+            "owner_department": (
+                {
+                    "id": owner.id,
+                    "name": owner.name,
+                    "path_label": " / ".join(orgtree.path_labels(rows, owner.id)),
+                }
+                if owner is not None
+                else None
+            ),
+            "direct_label": "全组织",
+            "inherited_label": "",
+            "has_inherited_readers": False,
+            "selection_revision": revision,
+            "selected_ids": list(dict.fromkeys(selected_ids or [])),
+            "approval_scope": {
+                "kind": scope_kind,
+                "id": scope_id,
+                "label": scope_label,
+            },
+        }
     direct_ids = audience_departments(db, mode, owner_dept_id, selected_ids, rows)
     inherited_ids: set[str] = set()
-    for dept_id in direct_ids:
-        for ancestor in orgtree.ancestor_ids(rows, dept_id, include_self=False):
-            if ancestor not in direct_ids:
-                inherited_ids.add(ancestor)
-    index = orgtree.index(rows)
+    if policy == "inherit" and mode != "ORG":
+        for dept_id in direct_ids:
+            for ancestor in orgtree._ancestor_ids(index, dept_id, include_self=False):
+                if ancestor not in direct_ids:
+                    inherited_ids.add(ancestor)
     active_inherited = {
         dept_id
         for dept_id in inherited_ids
         if dept_id in index and index[dept_id].status == "ACTIVE"
     }
-    direct_items = _audience_dept_items(rows, direct_ids)
-    inherited_items = _audience_dept_items(rows, active_inherited)
+    direct_items = _audience_dept_items(rows, direct_ids, index=index)
+    inherited_items = _audience_dept_items(rows, active_inherited, index=index)
     scope_kind, scope_id, scope_label = approval_scope_for_audience(
-        db, org_id, owner_dept_id, mode, selected_ids
+        db,
+        org_id,
+        owner_dept_id,
+        mode,
+        selected_ids,
+        departments=rows,
+        targets=direct_ids,
     )
     mode_labels = {
         "OWNER_ONLY": "本部门直接共享",
@@ -720,7 +894,8 @@ def audience_summary(
     )
     selected = list(dict.fromkeys(selected_ids or []))
     return {
-        "policy_version": "D1-inherit-v1",
+        "policy_version": "D1-inherit-v1" if policy == "inherit" else "D1-strict-v1",
+        "inheritance_policy": "inherit" if policy == "inherit" else "strict",
         "mode": mode,
         "owner_department": (
             {"id": owner.id, "name": owner.name, "path_label": " / ".join(orgtree.path_labels(rows, owner.id))}

@@ -204,7 +204,7 @@ def test_root_minister_keeps_organization_scope(api):
     assert organization.json()["scope"]["kind"] == "ROOT"
 
 
-def test_market_visibility_is_top_down_by_department_tree(api):
+def test_market_visibility_is_strict_explicit_audience_by_default(api):
     def listed(person_id: str) -> set[str]:
         api.login(person_id)
         return {
@@ -218,11 +218,11 @@ def test_market_visibility_is_top_down_by_department_tree(api):
     minister_dcn = listed("p_wang")      # DCN园区维护部部长
     root_minister = listed("p_shen")     # 数据通信维护部部长（根部门）
 
-    # 同部门内部长至少能看到本部门员工能看到的所有工具。
+    # 管理任职不替代阅读资格；同部门内部长仍只按受众读取。
     assert employee_dev <= minister_dev
-    # 根部门部长覆盖整棵部门树，应看到全部已上架工具（8 个夹具工具）。
-    assert len(root_minister) == 8
-    assert employee_dev | minister_ops | minister_dcn <= root_minister
+    # 严格政策下父级不会自动继承子级受众，根部门部长只看到 ORG 工具。
+    assert root_minister == {"t_figma"}
+    assert "t_sheet" not in root_minister
     # 不同子部门仍按受众看到各自的工具集合。
     assert "t_excel" in minister_ops and "t_excel" not in minister_dev
     assert "t_code" in minister_dev and "t_code" not in minister_ops

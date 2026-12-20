@@ -78,7 +78,15 @@ KNOWN_PERMISSIONS = (
     "usage.write",
 )
 
-APP_SCOPES = ("tools.read", "tools.download", "usage.write", "statistics.read")
+APP_SCOPES = (
+    "tools.read",
+    "tools.download",
+    "tools.open_link",
+    "departments.read",
+    "rankings.read",
+    "statistics.read",
+    "usage.write",
+)
 
 # Score rule v1 (spec §6.2). Values are configurable only by adding a new
 # rule version; historical entries keep their own version.
@@ -184,6 +192,12 @@ METRIC_DEFINITIONS: dict[str, dict[str, str]] = {
         "definition": "有身份的独立下载人数。",
         "source": "DOWNLOAD_COMPLETED 事实。",
         "deduplication": "按 person_id 去重；纯系统下载单列。",
+    },
+    "link_opens": {
+        "label": "外链访问次数",
+        "definition": "明确打开外链资源的次数；访问不等于下载或成功任务。",
+        "source": "LINK_OPEN 事实。",
+        "deduplication": "按访问事件去重；不估计文件交付。",
     },
     "first_releases": {
         "label": "首次上架工具数",

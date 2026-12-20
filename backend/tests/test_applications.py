@@ -13,22 +13,63 @@ def test_application_grants_app_key_and_request_logs(api: Api, app):
     assert created.status_code == 201, created.text
     body = created.json()
     app_id = body["id"]
-    key = body["api_key"]
-    assert key and "api_key" not in api.get(f"/applications/{app_id}").json()
+    assert body["status"] == "PENDING"
+    assert "api_key" not in body
+    assert "api_key" not in api.get(f"/applications/{app_id}").json()
 
     listed = api.get("/applications").json()
     assert any(row["id"] == app_id for row in listed["items"])
     assert all("api_key" not in row for row in listed["items"])
 
-    grant = api.post(
-        f"/applications/{app_id}/grants",
+    request = api.post(
+        f"/applications/{app_id}/grant-requests",
         json={
             "scopes": ["tools.read", "tools.download"],
             "audience": {"mode": "OWNER_ONLY", "department_ids": []},
+            "purpose": "首期接入",
         },
     )
-    assert grant.status_code == 201, grant.text
-    grant_id = grant.json()["id"]
+    assert request.status_code == 201, request.text
+    request_id = request.json()["id"]
+    assert request.json()["state"] == "PENDING"
+
+    self_approval = api.post(
+        f"/applications/{app_id}/grants",
+        headers={
+            "X-Assignment-Id": "a_he_app",
+            "If-Match": request.json()["etag"],
+        },
+        json={"request_id": request_id},
+    )
+    assert self_approval.status_code == 403
+    assert self_approval.json()["code"] == "APP_GRANT_APPROVAL_FORBIDDEN"
+
+    api.login("p_shen")
+    approved = api.post(
+        f"/applications/{app_id}/grants",
+        headers={
+            "X-Assignment-Id": "a_shen_admin",
+            "If-Match": request.json()["etag"],
+        },
+        json={"request_id": request_id},
+    )
+    assert approved.status_code == 201, approved.text
+    grant_id = approved.json()["id"]
+    assert approved.json()["application_status"] == "ACTIVE"
+    assert approved.json()["credential_delivery"] == "owner_rotate_key_only"
+    assert "api_key" not in approved.json()
+
+    api.login("p_he")
+    app_before_key = api.get(f"/applications/{app_id}").json()
+    assert app_before_key["status"] == "ACTIVE"
+    assert api.post(f"/applications/{app_id}/rotate-key").status_code == 428
+    issued = api.post(
+        f"/applications/{app_id}/rotate-key",
+        headers={"If-Match": app_before_key["etag"]},
+    )
+    assert issued.status_code == 200, issued.text
+    key = issued.json()["api_key"]
+    assert key
 
     app_headers = {"X-App-Key": key}
     tools = api.client.get(f"/api/v1/applications/{app_id}/tools", headers=app_headers)
@@ -101,14 +142,14 @@ def test_application_grants_app_key_and_request_logs(api: Api, app):
     assert empty.json()["items"] == []
 
     app_before = api.get(f"/applications/{app_id}").json()
-    assert app_before["etag"] == '"1"'
+    assert app_before["revision"] == 3
     assert api.post(f"/applications/{app_id}/rotate-key").status_code == 428
     rotated = api.post(
         f"/applications/{app_id}/rotate-key",
         headers={"If-Match": app_before["etag"]},
     )
     assert rotated.status_code == 200, rotated.text
-    assert rotated.json()["revision"] == 2
+    assert rotated.json()["revision"] == 4
     new_key = rotated.json()["api_key"]
     old = api.client.get(
         f"/api/v1/applications/{app_id}/tools", headers={"X-App-Key": key}
@@ -140,7 +181,12 @@ def test_application_grants_app_key_and_request_logs(api: Api, app):
     )
     assert audits.status_code == 200, audits.text
     actions = {row["action"] for row in audits.json()["items"]}
-    assert {"application.create", "application.rotate_key", "application.pause", "application.resume"} <= actions
+    assert {
+        "application.create",
+        "application.rotate_key",
+        "application.pause",
+        "application.resume",
+    } <= actions
     grant_audits = api.get(
         "/audits",
         params={"object_type": "application_grant"},

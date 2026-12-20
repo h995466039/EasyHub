@@ -4,6 +4,7 @@ import type {
   ApiApprovalDetail,
   ApiArtifact,
   ApiDashboardPayload,
+  ApiContributionResponse,
   ApiDepartment,
   ApiDepartmentMember,
   ApiDomain,
@@ -17,20 +18,30 @@ import type {
   ApiPersonRef,
   ApiApplication,
   ApiApplicationGrant,
+  ApiApplicationGrantApproval,
+  ApiApplicationGrantRequest,
   ApiAppRequest,
   ApiAssignment,
   ApiAudit,
   ApiRankingResponse,
   ApiReview,
+  ApiReviewListResult,
   ApiReviewMutationResult,
   ApiRole,
+  ApiScoreRule,
   ApiStatisticsResponse,
   ApiTransfer,
+  ApiTransferPreview,
   ApiUsageException,
+  ApiUsageExceptionPage,
   ApiSubmitPreview,
   ApiToolCard,
   ApiToolDetail,
   ApiVersionDetail,
+  ApiVersionCreateResult,
+  ApiVersionListItem,
+  ApiRelistResult,
+  ApiRecentTool,
   ApiView,
 } from './types'
 
@@ -262,6 +273,28 @@ export const getFavorites = (cursor?: string) =>
   request<ApiPage<ApiToolCard>>(`/me/favorites?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
 export const getMyReviews = (cursor?: string) =>
   request<ApiPage<ApiMyReview>>(`/me/reviews?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+export const getRecentTools = (cursor?: string) =>
+  request<ApiPage<ApiRecentTool>>(
+    `/me/recent-tools?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+  )
+export const getContributions = (options: {
+  from?: string
+  to?: string
+  toolId?: string
+  cursor?: string
+  limit?: number
+} = {}) => {
+  const params = new URLSearchParams()
+  if (options.from) params.set('from', options.from)
+  if (options.to) params.set('to', options.to)
+  if (options.toolId) params.set('tool_id', options.toolId)
+  if (options.cursor) params.set('cursor', options.cursor)
+  if (options.limit) params.set('limit', String(options.limit))
+  const suffix = params.toString()
+  return request<ApiContributionResponse>(`/me/contributions${suffix ? `?${suffix}` : ''}`)
+}
+export const getScoreRule = (version: string) =>
+  request<ApiScoreRule>(`/score-rules/${encodeURIComponent(version)}`)
 export const getNotifications = (cursor?: string) =>
   request<ApiPage<ApiNotice> & { unread_count?: number }>(
     `/me/notifications?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
@@ -297,16 +330,9 @@ export const listTools = (query: ToolQuery = {}) => {
 
 export const getTool = (toolId: string) => request<ApiToolDetail>(`/tools/${encodeURIComponent(toolId)}`)
 
-export const getReviews = (toolId: string, cursor?: string) =>
-  request<
-    ApiPage<ApiReview> & {
-      rating_avg?: number | null
-      my_review?: ApiReview | null
-      my_review_state?: string
-      my_review_etag?: string | null
-    }
-  >(
-    `/tools/${encodeURIComponent(toolId)}/reviews?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+export const getReviews = (toolId: string, cursor?: string, versionId?: string) =>
+  request<ApiReviewListResult>(
+    `/tools/${encodeURIComponent(toolId)}/reviews?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${versionId ? `&version_id=${encodeURIComponent(versionId)}` : ''}`,
   )
 
 export const setFavorite = (toolId: string, active: boolean) =>
@@ -336,13 +362,41 @@ export const removeReview = (toolId: string, etag: string) =>
 export const getDashboard = (
   templateKey: string,
   assignmentId: string,
-  options: { direction?: 'provider' | 'consumer'; days?: number; timeZone?: string; appId?: string; versionId?: string } = {},
+  options: {
+    direction?: 'provider' | 'consumer'
+    days?: number
+    timeZone?: string
+    appId?: string
+    applicationStatus?: string
+    expiry?: string
+    channel?: string
+    result?: string
+    toolId?: string
+    versionId?: string
+    from?: string
+    to?: string
+    trendMetric?: string
+    periodMode?: string
+    opsStatus?: string
+    deadline?: string
+  } = {},
 ) => {
   const params = new URLSearchParams()
   if (options.direction) params.set('direction', options.direction)
   if (options.appId) params.set('app_id', options.appId)
+  if (options.applicationStatus) params.set('application_status', options.applicationStatus)
+  if (options.expiry) params.set('expiry', options.expiry)
+  if (options.channel) params.set('channel', options.channel)
+  if (options.result) params.set('result', options.result)
+  if (options.toolId) params.set('tool_id', options.toolId)
   if (options.versionId) params.set('version_id', options.versionId)
-  if (options.days) {
+  if (options.trendMetric) params.set('trend_metric', options.trendMetric)
+  if (options.periodMode) params.set('period_mode', options.periodMode)
+  if (options.opsStatus) params.set('ops_status', options.opsStatus)
+  if (options.deadline) params.set('deadline', options.deadline)
+  if (options.from) params.set('from', options.from)
+  if (options.to) params.set('to', options.to)
+  if (options.days && !options.from && !options.to) {
     const today = dateParts(new Date(), options.timeZone)
     params.set('from', shiftDate(today, -(options.days - 1)))
     params.set('to', shiftDate(today, 1))
@@ -375,11 +429,77 @@ function shiftDate(parts: { year: number; month: number; day: number }, offset: 
   ].join('-')
 }
 
+export function calendarDateInZone(value = new Date(), timeZone?: string) {
+  return shiftCalendarDateParts(dateParts(value, timeZone), 0)
+}
+
+function shiftCalendarDateParts(parts: { year: number; month: number; day: number }, offset: number) {
+  const value = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + offset))
+  return [
+    value.getUTCFullYear(),
+    String(value.getUTCMonth() + 1).padStart(2, '0'),
+    String(value.getUTCDate()).padStart(2, '0'),
+  ].join('-')
+}
+
+export function addCalendarDays(dateText: string, offset: number) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText.trim())
+  if (!match) return dateText
+  return shiftCalendarDateParts(
+    { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) },
+    offset,
+  )
+}
+
+export type ReportPeriodPreset =
+  | '7'
+  | '14'
+  | '30'
+  | 'natural_week'
+  | 'natural_month'
+  | 'natural_quarter'
+  | 'natural_year'
+  | 'custom'
+
+export type ReportPeriodMode =
+  | 'period'
+  | 'natural_week'
+  | 'natural_month'
+  | 'natural_quarter'
+  | 'natural_year'
+  | 'custom'
+
+export function reportPeriodQuery(
+  preset: ReportPeriodPreset | string,
+  from?: string,
+  to?: string,
+  timeZone?: string,
+): { periodMode: ReportPeriodMode; from?: string; to?: string } {
+  const trimmed = String(preset || '7').trim()
+  if (/^\d+$/.test(trimmed)) {
+    const days = Math.max(1, Math.min(366, Number(trimmed)))
+    const today = calendarDateInZone(new Date(), timeZone)
+    return {
+      periodMode: 'period',
+      from: addCalendarDays(today, -(days - 1)),
+      to: addCalendarDays(today, 1),
+    }
+  }
+  if (trimmed === 'custom') {
+    if (!from || !to || to < from) return { periodMode: 'custom' }
+    return { periodMode: 'custom', from, to: addCalendarDays(to, 1) }
+  }
+  return { periodMode: trimmed as ReportPeriodMode }
+}
+
 export const listDomains = () => request<ApiPage<ApiDomain>>('/domains')
 export const getDrafts = (cursor?: string) =>
   request<ApiPage<ApiDraftItem>>(`/me/drafts?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
 export const getVersion = (versionId: string) =>
   request<ApiVersionDetail>(`/versions/${encodeURIComponent(versionId)}`)
+
+export const listToolVersions = (toolId: string) =>
+  request<ApiPage<ApiVersionListItem>>(`/tools/${encodeURIComponent(toolId)}/versions`)
 
 export const createTool = (body: Record<string, unknown>) =>
   request<{ tool_id: string; version_id: string; state: string; revision: number }>('/tools', {
@@ -388,7 +508,7 @@ export const createTool = (body: Record<string, unknown>) =>
   })
 
 export const createVersion = (toolId: string, body: Record<string, unknown>) =>
-  request<{ tool_id: string; version_id: string; state: string; revision: number }>(
+  request<ApiVersionCreateResult>(
     `/tools/${encodeURIComponent(toolId)}/versions`,
     { method: 'POST', body },
   )
@@ -458,10 +578,22 @@ export const archiveTool = (
     },
   )
 
+export const relistTool = (
+  toolId: string,
+  assignmentId: string,
+  etag: string,
+  reason: string,
+) =>
+  request<ApiRelistResult>(`/tools/${encodeURIComponent(toolId)}/relist`, {
+    method: 'POST',
+    body: { reason },
+    headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+  })
+
 export type RankingQuery = {
   entity?: 'tool' | 'person' | 'department'
   metric?: string
-  period_mode?: 'current' | 'period'
+  period_mode?: 'current' | ReportPeriodMode
   direction?: 'provider' | 'consumer'
   from?: string
   to?: string
@@ -671,9 +803,26 @@ export const createTransfer = (
     new_maintainer_id: string
     audience?: { mode: string; department_ids?: string[] }
     reason: string
+    preview_id?: string
   },
 ) =>
   request<ApiTransfer>(`/tools/${encodeURIComponent(toolId)}/transfers`, {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const previewToolTransfer = (
+  toolId: string,
+  assignmentId: string,
+  body: {
+    new_department_id: string
+    new_maintainer_id: string
+    audience?: { mode: string; department_ids?: string[] }
+    reason: string
+  },
+) =>
+  request<ApiTransferPreview>(`/tools/${encodeURIComponent(toolId)}/transfer-preview`, {
     method: 'POST',
     body,
     headers: { 'X-Assignment-Id': assignmentId },
@@ -706,7 +855,7 @@ export const listUsageExceptions = (
   state = 'pending_review',
   cursor?: string,
 ) =>
-  request<ApiPage<ApiUsageException> & { total?: number }>(
+  request<ApiUsageExceptionPage>(
     `/usage-exceptions?state=${encodeURIComponent(state)}&limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
     { headers: { 'X-Assignment-Id': assignmentId } },
   )
@@ -734,6 +883,8 @@ export const getStatistics = (
     tool_id?: string
     version_id?: string
     domain_id?: string
+    period_mode?: string
+    flow_only?: boolean
   },
 ) => {
   const params = new URLSearchParams()
@@ -749,10 +900,22 @@ function appHeaders(assignmentId?: string): Record<string, string> | undefined {
   return assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined
 }
 
-export const listApplications = (assignmentId?: string) =>
-  request<ApiPage<ApiApplication>>('/applications', { headers: appHeaders(assignmentId) })
+function appPageQuery(cursor?: string, limit = 20) {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (cursor) params.set('cursor', cursor)
+  return params.toString()
+}
+
+export const listApplications = (
+  assignmentId?: string,
+  cursor?: string,
+  limit = 20,
+) =>
+  request<ApiPage<ApiApplication>>(`/applications?${appPageQuery(cursor, limit)}`, {
+    headers: appHeaders(assignmentId),
+  })
 export const createApplication = (
-  body: { name: string; purpose?: string; department_id?: string },
+  body: { name: string; purpose: string; department_id?: string },
   assignmentId?: string,
 ) =>
   request<ApiApplication>('/applications', {
@@ -781,30 +944,93 @@ export const resumeApplication = (appId: string, etag: string, assignmentId?: st
     body: {},
     headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
   })
-export const listApplicationGrants = (appId: string, assignmentId?: string) =>
-  request<{ items: ApiApplicationGrant[]; total: number }>(
-    `/applications/${encodeURIComponent(appId)}/grants`,
+export const revokeApplication = (appId: string, etag: string, assignmentId?: string) =>
+  request<ApiApplication>(`/applications/${encodeURIComponent(appId)}/revoke`, {
+    method: 'POST',
+    body: {},
+    headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
+  })
+export const listApplicationGrants = (
+  appId: string,
+  assignmentId?: string,
+  cursor?: string,
+  limit = 20,
+) =>
+  request<ApiPage<ApiApplicationGrant>>(
+    `/applications/${encodeURIComponent(appId)}/grants?${appPageQuery(cursor, limit)}`,
     { headers: appHeaders(assignmentId) },
+  )
+export const listApplicationGrantRequests = (
+  appId: string,
+  assignmentId?: string,
+  cursor?: string,
+  limit = 20,
+) =>
+  request<ApiPage<ApiApplicationGrantRequest> & { total?: number }>(
+    `/applications/${encodeURIComponent(appId)}/grant-requests?${appPageQuery(cursor, limit)}`,
+    { headers: appHeaders(assignmentId) },
+  )
+export const createApplicationGrantRequest = (
+  appId: string,
+  body: {
+    scopes: string[]
+    audience?: { mode: string; department_ids?: string[] }
+    delegation_mode?: 'NONE' | 'USER'
+    valid_to?: string
+    purpose: string
+    request_id?: string
+    supersedes_id?: string
+    renew_grant_id?: string
+  },
+  assignmentId?: string,
+) =>
+  request<ApiApplicationGrantRequest>(
+    `/applications/${encodeURIComponent(appId)}/grant-requests`,
+    {
+      method: 'POST',
+      body,
+      headers: appHeaders(assignmentId),
+    },
   )
 export const createApplicationGrant = (
   appId: string,
-  body: { scopes: string[]; audience?: { mode: string; department_ids?: string[] }; valid_to?: string },
+  requestId: string,
+  requestEtag: string,
   assignmentId?: string,
 ) =>
-  request<ApiApplicationGrant>(`/applications/${encodeURIComponent(appId)}/grants`, {
+  request<ApiApplicationGrantApproval>(`/applications/${encodeURIComponent(appId)}/grants`, {
     method: 'POST',
-    body,
-    headers: appHeaders(assignmentId),
+    body: { request_id: requestId },
+    headers: { 'If-Match': requestEtag, ...(appHeaders(assignmentId) || {}) },
   })
+export const returnApplicationGrantRequest = (
+  requestId: string,
+  requestEtag: string,
+  assignmentId: string | undefined,
+  reason: string,
+) =>
+  request<ApiApplicationGrantRequest>(
+    `/grant-requests/${encodeURIComponent(requestId)}/return`,
+    {
+      method: 'POST',
+      body: { reason },
+      headers: { 'If-Match': requestEtag, ...(appHeaders(assignmentId) || {}) },
+    },
+  )
 export const revokeApplicationGrant = (grantId: string, etag: string, assignmentId?: string) =>
   request<ApiApplicationGrant>(`/grants/${encodeURIComponent(grantId)}/revoke`, {
     method: 'POST',
     body: {},
     headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
   })
-export const listApplicationRequests = (appId: string, cursor?: string, assignmentId?: string) =>
+export const listApplicationRequests = (
+  appId: string,
+  cursor?: string,
+  assignmentId?: string,
+  limit = 20,
+) =>
   request<ApiPage<ApiAppRequest>>(
-    `/applications/${encodeURIComponent(appId)}/requests?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    `/applications/${encodeURIComponent(appId)}/requests?${appPageQuery(cursor, limit)}`,
     { headers: appHeaders(assignmentId) },
   )
 
@@ -951,7 +1177,7 @@ export const decideApproval = (
     },
   )
 
-export type DownloadResult = { blob: Blob; filename: string }
+export type DownloadResult = { blob: Blob; filename: string; sizeBytes: number; sha256: string }
 
 export const openToolLink = (toolId: string, versionId: string) =>
   request<{ https_url: string; opened_at: string; link_open_id: string }>(
@@ -977,5 +1203,17 @@ export async function downloadTool(toolId: string, versionId: string): Promise<D
   let filename = match ? decodeURIComponent(match[1]) : `${toolId}-${versionId}`
   const blob = await response.blob()
   assertAuthVersion(version)
-  return { blob, filename }
+  const expectedSize = Number(grant.size_bytes)
+  if (Number.isFinite(expectedSize) && blob.size !== expectedSize) {
+    throw new Error(`文件长度校验失败（期望 ${expectedSize} 字节，实际 ${blob.size} 字节），未交付文件`)
+  }
+  const expectedSha = String(grant.sha256 || response.headers.get('x-content-sha256') || '').toLowerCase()
+  if (!expectedSha) throw new Error('下载响应缺少 SHA-256 摘要，未交付文件')
+  if (!globalThis.crypto?.subtle) throw new Error('当前浏览器不支持 SHA-256 校验，未交付文件')
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  const actualSha = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  if (actualSha !== expectedSha) {
+    throw new Error('文件完整性校验失败：SHA-256 不匹配，未交付文件')
+  }
+  return { blob, filename, sizeBytes: blob.size, sha256: actualSha }
 }

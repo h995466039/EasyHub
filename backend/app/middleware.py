@@ -9,6 +9,7 @@ import time
 from datetime import timedelta
 from hashlib import sha256
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -16,8 +17,19 @@ from starlette.responses import JSONResponse, Response
 
 from .errors import ApiError, error_response
 from .ids import new_request_id
-from .models import AppRequestLog, IdempotencyRecord, Person
-from .security import application_from_key, resolve_session
+from .models import (
+    AppRequestLog,
+    ApplicationDelegation,
+    IdempotencyRecord,
+    Person,
+)
+from .security import (
+    application_from_key,
+    application_key_from_headers,
+    hash_token,
+    resolve_session,
+)
+from .services import delegation
 from .services.cache import invalidate_cache
 from .timeutil import now_utc
 
@@ -66,11 +78,7 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        key = request.headers.get("X-App-Key")
-        if not key:
-            authorization = request.headers.get("Authorization", "")
-            if authorization.lower().startswith("bearer "):
-                key = authorization[7:].strip() or None
+        key = application_key_from_headers(request.headers)
         if not key or not request.url.path.startswith("/api/v1") and request.url.path.rstrip("/") != "/mcp":
             return await call_next(request)
         factory = request.app.state.session_factory
@@ -93,6 +101,16 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
         business_error = response.headers.get("X-MCP-Business-Error") == "1"
         db = factory()
         try:
+            person_id = (
+                delegation.verified_person_id(
+                    db,
+                    app=app,
+                    headers=request.headers,
+                    settings=request.app.state.settings,
+                )
+                if app is not None
+                else None
+            )
             db.add(
                 AppRequestLog(
                     org_id=org_id,
@@ -103,7 +121,7 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
                     status_code=response.status_code,
                     success=response.status_code < 400 and not business_error,
                     duration_ms=duration_ms,
-                    person_id=request.headers.get("X-Delegated-Person"),
+                    person_id=person_id,
                 )
             )
             db.commit()
@@ -151,22 +169,35 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         factory = request.app.state.session_factory
         db = factory()
         try:
-            person = self._person(request, db, settings)
-            if person is None:
-                return await call_next(request)
+            principal = self._principal(request, db, settings)
+            if principal is None:
+                if application_key_from_headers(request.headers):
+                    return await call_next(request)
+                return error_response(
+                    ApiError(401, "UNAUTHENTICATED", "登录已失效，请重新登录。"),
+                    request,
+                )
         finally:
             db.close()
 
         body = await request.body()
-        body_hash = sha256(body).hexdigest()
-        snapshot = self._snapshot(factory, key, person.id)
+        assignment_id = (request.headers.get("X-Assignment-Id") or "").strip()
+        request_context = (
+            assignment_id.encode("utf-8")
+            + b"\n"
+            + request.url.query.encode("utf-8")
+            + b"\n"
+            + body
+        )
+        body_hash = sha256(request_context).hexdigest()
+        snapshot = self._snapshot(factory, key, principal)
         if snapshot is not None:
             resolved = await self._existing_response(
                 request,
                 snapshot,
                 factory,
                 key,
-                person.id,
+                principal,
                 request.method,
                 path,
                 body_hash,
@@ -175,15 +206,15 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             if resolved is not None:
                 return resolved
 
-        if not self._claim(factory, key, person.id, request.method, path, body_hash):
-            snapshot = self._snapshot(factory, key, person.id)
+        if not self._claim(factory, key, principal, request.method, path, body_hash):
+            snapshot = self._snapshot(factory, key, principal)
             if snapshot is not None:
                 resolved = await self._existing_response(
                     request,
                     snapshot,
                     factory,
                     key,
-                    person.id,
+                    principal,
                     request.method,
                     path,
                     body_hash,
@@ -203,11 +234,11 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception:
-            self._delete(factory, key, person.id)
+            self._delete(factory, key, principal)
             raise
 
         if response.status_code >= 500:
-            self._delete(factory, key, person.id)
+            self._delete(factory, key, principal)
             return response
         invalidate_cache(request.app)
 
@@ -223,11 +254,19 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 payload = json.loads(body_bytes) if body_bytes else {}
             except json.JSONDecodeError:
                 payload = None
+            redact_fields = tuple(
+                getattr(request.state, "idempotency_redact_fields", ()) or ()
+            )
+            if isinstance(payload, dict) and redact_fields:
+                payload = dict(payload)
+                for field in redact_fields:
+                    payload.pop(field, None)
+                payload["_secret_delivered_once"] = True
             if payload is not None:
                 self._finish(
                     factory,
                     key,
-                    person.id,
+                    principal,
                     response.status_code,
                     "application/json",
                     payload,
@@ -250,7 +289,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         self._finish(
             factory,
             key,
-            person.id,
+            principal,
             response.status_code,
             content_type,
             {},
@@ -388,7 +427,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 request,
             )
         if snapshot["state"] == "DONE":
-            return self._replay(snapshot)
+            return self._replay(snapshot, request)
 
         # PENDING: wait briefly for the winner to finish.
         for _ in range(PENDING_WAIT_ATTEMPTS):
@@ -397,7 +436,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             if current is None:
                 return None
             if current["state"] == "DONE":
-                return self._replay(current)
+                return self._replay(current, request)
             if (now_utc() - current["created_at"]).total_seconds() > PENDING_TAKEOVER_SECONDS:
                 self._delete(factory, key, person_id)
                 return None
@@ -411,7 +450,16 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         )
 
     @staticmethod
-    def _replay(snapshot: dict) -> Response:
+    def _replay(snapshot: dict, request: Request) -> Response:
+        if (snapshot.get("response_body") or {}).get("_secret_delivered_once"):
+            return error_response(
+                ApiError(
+                    409,
+                    "IDEMPOTENCY_SECRET_NOT_REPLAYED",
+                    "一次性凭据仅在首次响应返回；如需重新签发，请使用新的幂等键。",
+                ),
+                request,
+            )
         headers = dict(snapshot.get("response_headers") or {})
         headers["Idempotency-Replayed"] = "true"
         status = snapshot.get("status_code") or 200
@@ -426,12 +474,45 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         )
 
     @staticmethod
-    def _person(request: Request, db, settings) -> Person | None:
+    def _principal(request: Request, db, settings) -> str | None:
+        app_key = application_key_from_headers(request.headers)
+        if app_key:
+            app = application_from_key(db, app_key)
+            if app is not None:
+                token = (request.headers.get("X-Delegation-Token") or "").strip()
+                legacy_person = (
+                    request.headers.get("X-Delegated-Person") or ""
+                ).strip()
+                if token:
+                    row = db.scalars(
+                        select(ApplicationDelegation).where(
+                            ApplicationDelegation.org_id == app.org_id,
+                            ApplicationDelegation.app_id == app.id,
+                            ApplicationDelegation.token_hash == hash_token(token),
+                        )
+                    ).first()
+                    identity = (
+                        f"delegation:{row.id}"
+                        if row is not None
+                        else f"token:{hash_token(token)}"
+                    )
+                elif legacy_person:
+                    identity = f"legacy:{legacy_person}"
+                else:
+                    return app.id
+                # Idempotency records are capped at 40 characters. Binding the
+                # application, credential identity and raw claim digest keeps
+                # different delegated users isolated without storing a token.
+                digest = sha256(
+                    f"{app.id}\n{identity}".encode("utf-8")
+                ).hexdigest()[:32]
+                return f"app:{digest}"
         person = resolve_session(db, request.cookies.get(settings.cookie_name), settings)
         if person is not None:
-            return person
+            return person.id
         if settings.dev_mode:
             dev_person = request.headers.get("X-Dev-Person")
             if dev_person:
-                return db.get(Person, dev_person)
+                person = db.get(Person, dev_person)
+                return person.id if person is not None else None
         return None

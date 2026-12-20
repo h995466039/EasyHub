@@ -1,0 +1,2504 @@
+{
+  "acceptance_id": "RA-AC-35",
+  "title": "Same-version database and attachment backup/restore drill",
+  "status": "passed",
+  "executed_at": "2026-12-20T17:17:55Z",
+  "duration_seconds": 53.207,
+  "environment": {
+    "isolated": true,
+    "orchestration": "Windows PowerShell wrappers over Python recovery engine",
+    "mysql_endpoint": "127.0.0.1:13306",
+    "mysql_container": "easyhub-verify-mysql-20261220",
+    "mysql_version": "8.4.13",
+    "redis": "not used; process-local cache",
+    "backend_port": 8035,
+    "source_database": "easyhub_restore_src",
+    "restore_database": "easyhub_restore_dst",
+    "storage_source": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\source-storage",
+    "storage_restore_pre": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-pre-revocation",
+    "storage_restore_post": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-post-revocation",
+    "fixture_scope": "project seed_all fixture, not production scale"
+  },
+  "documentation_audit": {
+    "scope": [
+      "backend/deploy/backup-mysql.ps1",
+      "backend/deploy/README.md",
+      "PRODUCTION_DEPLOYMENT.md"
+    ],
+    "findings": [
+      {
+        "file": "backend/deploy/backup-mysql.ps1",
+        "lines": "28-37",
+        "gap": "Only searches C:\\Program Files\\MySQL for mysqldump.exe; no Docker/WSL or configurable cross-platform client resolution."
+      },
+      {
+        "file": "backend/deploy/backup-mysql.ps1",
+        "lines": "39-59",
+        "gap": "Writes a database-only SQL dump directly into the retention directory; no attachment snapshot, manifest, SHA-256, Alembic/git provenance, atomic staging, or post-write verification."
+      },
+      {
+        "file": "backend/deploy/README.md",
+        "lines": "140-162",
+        "gap": "Scheduled backup covers MySQL only; the restore command manually targets an existing database, has no attachment restore, integrity check, new-target guard, or reconciliation."
+      },
+      {
+        "file": "backend/deploy/README.md",
+        "lines": "164-175",
+        "gap": "Pre-upgrade backup again covers MySQL only and does not create a same-version attachment manifest."
+      },
+      {
+        "file": "PRODUCTION_DEPLOYMENT.md",
+        "lines": "545-560",
+        "gap": "Database dump and attachment archive are separate commands without a shared timestamp/manifest, digest verification, restore runbook, or automated drill."
+      },
+      {
+        "file": "PRODUCTION_DEPLOYMENT.md",
+        "lines": "600-613",
+        "gap": "Checklist requires same-version recovery, summary, ledger, replay, statistics, and revocation checks, but the runbook did not provide a tool to execute or prove them."
+      },
+      {
+        "file": "PRODUCTION_DEPLOYMENT.md",
+        "lines": "617-641",
+        "gap": "Upgrade/rollback steps neither pair attachments with the database backup nor guard against restoring a revoked grant or writing into a non-empty target."
+      }
+    ]
+  },
+  "commands": [
+    {
+      "step": "alembic-upgrade-source",
+      "command": "C:\\Python314\\python.exe -m alembic upgrade head",
+      "cwd": "F:\\Project\\EasyHub\\backend",
+      "exit_code": 0,
+      "elapsed_seconds": 9.241
+    },
+    {
+      "step": "seed-all-source",
+      "command": "python -c 'seed_all(db, settings)' (storage source-storage)",
+      "cwd": "F:\\Project\\EasyHub\\backend",
+      "exit_code": 0,
+      "elapsed_seconds": 1.785
+    },
+    {
+      "step": "backup-pre-revocation",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\backup-easyhub.ps1 -EnvFile F:\\temp\\easyhub_recovery_drill.env -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 0,
+      "elapsed_seconds": 2.776
+    },
+    {
+      "step": "restore_refuses_corrupted_attachment",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\negative-probes -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restore_refuses_corrupted_attachment-target-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.599
+    },
+    {
+      "step": "restore_refuses_missing_attachment",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\negative-probes -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restore_refuses_missing_attachment-target-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.554
+    },
+    {
+      "step": "restore_refuses_artifact_reference_mismatch",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\negative-probes -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restore_refuses_artifact_reference_mismatch-target-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.551
+    },
+    {
+      "step": "restore_refuses_modified_attachment_metadata",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\negative-probes -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restore_refuses_modified_attachment_metadata-target-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.549
+    },
+    {
+      "step": "restore-reject-nonempty-storage",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\source-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.53
+    },
+    {
+      "step": "restore-pre-revocation",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-pre-revocation -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 0,
+      "elapsed_seconds": 4.938
+    },
+    {
+      "step": "restore-reject-existing-database",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\overwrite-probe-storage -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 1,
+      "elapsed_seconds": 0.609
+    },
+    {
+      "step": "backup-post-revocation",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\backup-easyhub.ps1 -EnvFile F:\\temp\\easyhub_recovery_drill.env -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 0,
+      "elapsed_seconds": 2.453
+    },
+    {
+      "step": "restore-post-revocation",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1 -BackupDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation -EnvFile F:\\temp\\easyhub_recovery_drill.env -TargetDatabase easyhub_restore_dst -TargetStorageDir F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-post-revocation -DockerContainer easyhub-verify-mysql-20261220 -DockerMysqlPort 3306 -DockerViaWsl",
+      "cwd": "F:\\Project\\EasyHub",
+      "exit_code": 0,
+      "elapsed_seconds": 4.871
+    }
+  ],
+  "http_operations": [
+    {
+      "step": "start-api-source",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "pid=36688"
+    },
+    {
+      "step": "ready-source",
+      "method": "GET",
+      "path": "/api/v1/ready",
+      "status_code": 200,
+      "elapsed_seconds": 1.934,
+      "note": null
+    },
+    {
+      "step": "usage-event-first-delivery",
+      "method": "POST",
+      "path": "/api/v1/usage-events",
+      "status_code": 201,
+      "elapsed_seconds": 0.1,
+      "note": null
+    },
+    {
+      "step": "artifact-download-request",
+      "method": "POST",
+      "path": "/api/v1/applications/app_1/tools/t_json/downloads",
+      "status_code": 201,
+      "elapsed_seconds": 0.087,
+      "note": null
+    },
+    {
+      "step": "artifact-download-content",
+      "method": "GET",
+      "path": "/api/v1/downloads/dl_8483d6ff7d5a/content",
+      "status_code": 200,
+      "elapsed_seconds": 0.08,
+      "note": null
+    },
+    {
+      "step": "source-stats-login",
+      "method": "POST",
+      "path": "/api/v1/auth/dev-login",
+      "status_code": 200,
+      "elapsed_seconds": 0.03,
+      "note": null
+    },
+    {
+      "step": "statistics-source-effective_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.019,
+      "note": null
+    },
+    {
+      "step": "statistics-source-active_users",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-source-contribution",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.015,
+      "note": null
+    },
+    {
+      "step": "statistics-source-downloads",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-source-downloaders",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.016,
+      "note": null
+    },
+    {
+      "step": "statistics-source-first_releases",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-source-automation_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "stop-api-source",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "exit_code=1"
+    },
+    {
+      "step": "start-api-target-pre-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "pid=23284"
+    },
+    {
+      "step": "ready-target-pre-revocation",
+      "method": "GET",
+      "path": "/api/v1/ready",
+      "status_code": 200,
+      "elapsed_seconds": 1.912,
+      "note": null
+    },
+    {
+      "step": "target-b1-stats-login",
+      "method": "POST",
+      "path": "/api/v1/auth/dev-login",
+      "status_code": 200,
+      "elapsed_seconds": 0.097,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-effective_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.029,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-active_users",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.016,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-contribution",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.015,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-downloads",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.017,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-downloaders",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.016,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-first_releases",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.017,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b1-automation_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.017,
+      "note": null
+    },
+    {
+      "step": "usage-event-replay-restored",
+      "method": "POST",
+      "path": "/api/v1/usage-events",
+      "status_code": 200,
+      "elapsed_seconds": 0.035,
+      "note": null
+    },
+    {
+      "step": "stop-api-target-pre-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "exit_code=1"
+    },
+    {
+      "step": "start-api-source-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "pid=32832"
+    },
+    {
+      "step": "ready-source-revocation",
+      "method": "GET",
+      "path": "/api/v1/ready",
+      "status_code": 200,
+      "elapsed_seconds": 1.944,
+      "note": null
+    },
+    {
+      "step": "source-owner-login",
+      "method": "POST",
+      "path": "/api/v1/auth/dev-login",
+      "status_code": 200,
+      "elapsed_seconds": 0.083,
+      "note": null
+    },
+    {
+      "step": "application-before-revoke",
+      "method": "GET",
+      "path": "/api/v1/applications/app_1",
+      "status_code": 200,
+      "elapsed_seconds": 0.008,
+      "note": null
+    },
+    {
+      "step": "application-revoke-api",
+      "method": "POST",
+      "path": "/api/v1/applications/app_1/revoke",
+      "status_code": 200,
+      "elapsed_seconds": 0.051,
+      "note": null
+    },
+    {
+      "step": "stop-api-source-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "exit_code=1"
+    },
+    {
+      "step": "start-api-target-post-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "pid=27932"
+    },
+    {
+      "step": "ready-target-post-revocation",
+      "method": "GET",
+      "path": "/api/v1/ready",
+      "status_code": 200,
+      "elapsed_seconds": 1.922,
+      "note": null
+    },
+    {
+      "step": "revoked-app-tools-after-restore",
+      "method": "GET",
+      "path": "/api/v1/applications/app_1/tools",
+      "status_code": 403,
+      "elapsed_seconds": 0.044,
+      "note": "{\"code\":\"APP_DISABLED\",\"message\":\"应用已撤销。\",\"request_id\":\"req_eb2e8c98\"}"
+    },
+    {
+      "step": "revoked-app-replay-after-restore",
+      "method": "POST",
+      "path": "/api/v1/usage-events",
+      "status_code": 403,
+      "elapsed_seconds": 0.022,
+      "note": "{\"code\":\"APP_DISABLED\",\"message\":\"应用已撤销。\",\"request_id\":\"req_4046251e\"}"
+    },
+    {
+      "step": "target-b2-owner-login",
+      "method": "POST",
+      "path": "/api/v1/auth/dev-login",
+      "status_code": 200,
+      "elapsed_seconds": 0.034,
+      "note": null
+    },
+    {
+      "step": "revoked-app-resume-after-restore",
+      "method": "POST",
+      "path": "/api/v1/applications/app_1/resume",
+      "status_code": 403,
+      "elapsed_seconds": 0.037,
+      "note": "{\"code\":\"APP_DISABLED\",\"message\":\"应用已撤销，不能恢复。\",\"request_id\":\"req_15b3e8d2\"}"
+    },
+    {
+      "step": "target-b2-stats-login",
+      "method": "POST",
+      "path": "/api/v1/auth/dev-login",
+      "status_code": 200,
+      "elapsed_seconds": 0.027,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-effective_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.026,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-active_users",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.015,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-contribution",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-downloads",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-downloaders",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.014,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-first_releases",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.016,
+      "note": null
+    },
+    {
+      "step": "statistics-restored-b2-automation_runs",
+      "method": "GET",
+      "path": "/api/v1/statistics",
+      "status_code": 200,
+      "elapsed_seconds": 0.015,
+      "note": null
+    },
+    {
+      "step": "stop-api-target-post-revocation",
+      "method": "PROCESS",
+      "path": "127.0.0.1:8035",
+      "status_code": null,
+      "elapsed_seconds": null,
+      "note": "exit_code=1"
+    }
+  ],
+  "timings_seconds": {
+    "prepare_source": 11.721,
+    "source_setup_and_probe": 14.581,
+    "backup_pre_revocation": 2.776,
+    "restore_pre_revocation": 5.565,
+    "revoke_on_source": 4.198,
+    "backup_post_revocation": 2.453,
+    "restore_post_revocation": 4.872,
+    "post_restore_checks": 9.74
+  },
+  "backups": {
+    "pre_revocation": {
+      "directory": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation",
+      "result": {
+        "attachment_count": 6,
+        "attachment_directory_count": 1,
+        "attachments_aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "backup_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation",
+        "backup_id": "20261220T171811Z-857942eb",
+        "database_dump_sha256": "cb1ad52822ecb65423fd139b2bf7c6c4082ee5754f574a6be49f1f5c528d76bf",
+        "elapsed_seconds": 2.252,
+        "manifest": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation\\manifest.json",
+        "manifest_sha256": "bf90239ebd75157b255263e156e38e58d7ce869a49dea15a002386e0f6dcfccf",
+        "manifest_size_bytes": 19186,
+        "status": "ok",
+        "table_checksum_count": 32
+      },
+      "manifest_summary": {
+        "backup_id": "20261220T171811Z-857942eb",
+        "created_at": "2026-12-20T17:18:14.243727Z",
+        "git": {
+          "branch": "main",
+          "dirty": true,
+          "head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+          "staged_diff_bytes": 0,
+          "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "status_porcelain": [
+            " M ARCHITECTURE.md",
+            " M FRONTEND_DEVELOPMENT.md",
+            " M PRODUCTION_DEPLOYMENT.md",
+            " M backend/.env.example",
+            " M backend/README.md",
+            " M backend/alembic.ini",
+            " M backend/app/config.py",
+            " M backend/app/constants.py",
+            " M backend/app/deps.py",
+            " M backend/app/main.py",
+            " M backend/app/middleware.py",
+            " M backend/app/models.py",
+            " M backend/app/routers/applications.py",
+            " M backend/app/routers/approvals.py",
+            " M backend/app/routers/audits.py",
+            " M backend/app/routers/dashboards.py",
+            " M backend/app/routers/downloads.py",
+            " M backend/app/routers/mcp.py",
+            " M backend/app/routers/me.py",
+            " M backend/app/routers/publishing.py",
+            " M backend/app/routers/rankings.py",
+            " M backend/app/routers/statistics.py",
+            " M backend/app/routers/tools.py",
+            " M backend/app/routers/usage.py",
+            " M backend/app/schemas.py",
+            " M backend/app/security.py",
+            " M backend/app/seed.py",
+            " M backend/app/serializers.py",
+            " M backend/app/services/access.py",
+            " M backend/app/services/artifacts.py",
+            " M backend/app/services/audit.py",
+            " M backend/app/services/cache.py",
+            " M backend/app/services/catalog.py",
+            " M backend/app/services/metrics.py",
+            " M backend/app/services/metrics_sql.py",
+            " M backend/app/services/orgtree.py",
+            " M backend/app/services/score.py",
+            " M backend/app/services/toolstats.py",
+            " M backend/app/timeutil.py",
+            " M backend/deploy/easyhub.env.example",
+            " M backend/e2e/rectification/downloaded-artifact.zip",
+            " M backend/e2e/rectification/org-admin.png",
+            " M backend/e2e/rectification/publish-preview.png",
+            " M backend/e2e/rectification/report.json",
+            " M backend/e2e/rectification_e2e.py",
+            " M backend/openapi.json",
+            " M backend/scripts/load_test.py",
+            " M backend/scripts/seed_scale.py",
+            " M backend/tests/test_acceptance_gaps.py",
+            " M backend/tests/test_applications.py",
+            " M backend/tests/test_cache_backends.py",
+            " M backend/tests/test_permission_hierarchy.py",
+            " M backend/tests/test_publishing.py",
+            " M backend/tests/test_scale_correctness.py",
+            " M backend/tests/test_spec_rectification.py",
+            " M backend/tests/test_usage_mcp.py",
+            " M src/ApiDashboard.vue",
+            " M src/App.vue",
+            " M src/ApplicationsPanel.vue",
+            " M src/Approvals.vue",
+            " M src/Detail.vue",
+            " M src/Market.vue",
+            " M src/Publish.vue",
+            " M src/Rankings.vue",
+            " M src/StatisticsPanel.vue",
+            " M src/TransferSheet.vue",
+            " M src/Workspace.vue",
+            " M src/api/adapters.ts",
+            " M src/api/client.ts",
+            " M src/api/types.ts",
+            " M src/model.ts",
+            " M src/publishApi.ts",
+            " M src/store.ts",
+            " M tests/model.test.mjs",
+            "?? \"PPT\\346\\240\\207\\345\\207\\206\\351\\243\\216\\346\\240\\274\\344\\270\\216\\347\\274\\226\\345\\206\\231\\346\\214\\207\\345\\215\\227.md\"",
+            "?? backend/app/services/catalog_query.py",
+            "?? backend/app/services/delegation.py",
+            "?? backend/app/services/metrics_scope.py",
+            "?? backend/app/services/recent.py",
+            "?? backend/app/services/transfers.py",
+            "?? backend/app/services/version_diff.py",
+            "?? backend/deploy/backup-easyhub.ps1",
+            "?? backend/deploy/easyhub_recovery.py",
+            "?? backend/deploy/restore-easyhub.ps1",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_code.bin",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_excel.bin",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_json.bin",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_log.bin",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_pdf.bin",
+            "?? backend/e2e/nginx-verify-storage/artifacts/art_sheet.bin",
+            "?? backend/e2e/rectification/load-baseline-final.json",
+            "?? backend/e2e/rectification/load-baseline-final.md",
+            "?? backend/e2e/rectification/load-diagnose.json",
+            "?? backend/e2e/rectification/load-diagnose.md",
+            "?? backend/e2e/rectification/load-diagnose2.json",
+            "?? backend/e2e/rectification/load-diagnose2.md",
+            "?? backend/e2e/rectification/load-diagnose3.json",
+            "?? backend/e2e/rectification/load-diagnose3.md",
+            "?? backend/e2e/rectification/load-profile-after1.json",
+            "?? backend/e2e/rectification/load-profile-after1.md",
+            "?? backend/e2e/rectification/load-profile-after2.json",
+            "?? backend/e2e/rectification/load-profile-after2.md",
+            "?? backend/e2e/rectification/load-profile-before.json",
+            "?? backend/e2e/rectification/load-profile-before.md",
+            "?? backend/e2e/rectification/load-smoke.json",
+            "?? backend/e2e/rectification/load-smoke.md",
+            "?? backend/e2e/rectification/load-smoke2.json",
+            "?? backend/e2e/rectification/load-smoke2.md",
+            "?? backend/e2e/rectification/load-smoke3-low.json",
+            "?? backend/e2e/rectification/load-smoke3-low.md",
+            "?? backend/e2e/rectification/load-smoke3.json",
+            "?? backend/e2e/rectification/load-smoke3.md",
+            "?? backend/e2e/rectification/load-smoke4.json",
+            "?? backend/e2e/rectification/load-smoke4.md",
+            "?? backend/e2e/rectification/load-smoke5.json",
+            "?? backend/e2e/rectification/load-smoke5.md",
+            "?? backend/e2e/rectification/mcp_external_report.json",
+            "?? backend/e2e/rectification/nginx_subpath_main.png",
+            "?? backend/e2e/rectification/nginx_subpath_report.json",
+            "?? backend/e2e/rectification/offline-demo.png",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_code.bin",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_excel.bin",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_json.bin",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_log.bin",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_pdf.bin",
+            "?? backend/e2e/rectification/recovery-drill/source-storage/artifacts/art_sheet.bin",
+            "?? backend/e2e/rectification/recovery_drill.py",
+            "?? backend/e2e/rectification/recovery_drill_report.json",
+            "?? backend/e2e/scale-smoke-report.json",
+            "?? backend/e2e/scale-smoke-report.md",
+            "?? backend/e2e/scale-smoke.db-shm",
+            "?? backend/e2e/scale-smoke.db-wal",
+            "?? backend/e2e/small-load-test.json",
+            "?? backend/e2e/small-load-test.md",
+            "?? backend/e2e/small-scale-test.db-shm",
+            "?? backend/e2e/small-scale-test.db-wal",
+            "?? backend/e2e/verify_nginx_subpath.py",
+            "?? backend/migrations/versions/3f6c2a9d8b14_usage_fact_stats_cover_index.py",
+            "?? backend/migrations/versions/9e7a4c1d2f30_realignment_interop.py",
+            "?? backend/migrations/versions/b8e4f1c2a7d9_usage_fact_path_indexes.py",
+            "?? backend/scripts/verify_mcp_external.py",
+            "?? backend/tests/test_artifact_policy.py",
+            "?? backend/tests/test_realignment_app_contracts.py",
+            "?? backend/tests/test_realignment_audit_pagination.py",
+            "?? backend/tests/test_realignment_contracts.py",
+            "?? backend/tests/test_realignment_contributions_visibility.py",
+            "?? backend/tests/test_realignment_dashboards.py",
+            "?? backend/tests/test_realignment_delegation.py",
+            "?? backend/tests/test_realignment_download_delivery.py",
+            "?? backend/tests/test_realignment_governance.py",
+            "?? backend/tests/test_realignment_idempotency.py",
+            "?? backend/tests/test_realignment_interop.py",
+            "?? backend/tests/test_realignment_legacy_migration_api.py",
+            "?? backend/tests/test_realignment_metrics.py",
+            "?? backend/tests/test_realignment_rankings_statistics.py",
+            "?? backend/tests/test_realignment_review_periods.py",
+            "?? backend/tests/test_realignment_reviews.py",
+            "?? backend/tests/test_realignment_scope_history.py",
+            "?? backend/tests/test_realignment_usage.py",
+            "?? \"docs/product-realignment/01-\\344\\272\\247\\345\\223\\201\\350\\203\\275\\345\\212\\233\\351\\207\\215\\346\\236\\204\\346\\226\\271\\346\\241\\210.md\"",
+            "?? \"docs/product-realignment/02-\\346\\211\\247\\350\\241\\214\\344\\270\\216\\351\\252\\214\\346\\224\\266\\350\\256\\260\\345\\275\\225.md\"",
+            "?? docs/product-realignment/spec.md",
+            "?? \"output/EasyHub_\\351\\242\\206\\345\\257\\274\\346\\261\\207\\346\\212\\245\\347\\211\\210.pptx\"",
+            "?? slide_texts.json",
+            "?? tests/publish-api.test.mjs"
+          ],
+          "tracked_diff_bytes": 2127568,
+          "tracked_diff_sha256": "80c487c3ad466671bb57b8eeda72ac37e8b745f32efdea096ec1c606ebc68170"
+        },
+        "alembic_revisions": [
+          "b8e4f1c2a7d9"
+        ],
+        "table_row_counts": {
+          "alembic_version": 1,
+          "app_request_logs": 3,
+          "application_delegations": 0,
+          "application_grant_requests": 0,
+          "application_grants": 1,
+          "applications": 1,
+          "approvals": 1,
+          "artifacts": 6,
+          "assignments": 30,
+          "audits": 0,
+          "departments": 4,
+          "domains": 5,
+          "downloads": 4,
+          "favorites": 3,
+          "idempotency_records": 1,
+          "memberships": 21,
+          "notifications": 8,
+          "organizations": 1,
+          "ownership_history": 10,
+          "persons": 21,
+          "previews": 0,
+          "review_revisions": 7,
+          "reviews": 7,
+          "roles": 7,
+          "score_causes": 27,
+          "score_entries": 28,
+          "sessions": 1,
+          "tool_versions": 11,
+          "tools": 10,
+          "transfers": 0,
+          "usage_conflicts": 0,
+          "usage_facts": 15
+        },
+        "table_checksum_count": 32,
+        "attachments": {
+          "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+          "directories": [
+            "artifacts"
+          ],
+          "directory_count": 1,
+          "file_count": 6,
+          "files": [
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.419478Z",
+              "path": "artifacts/art_code.bin",
+              "sha256": "bae2bf8c7090f7c17912c2014d4dd7056ec309298aca63cf68396596d0ed117d",
+              "size_bytes": 21
+            },
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.419478Z",
+              "path": "artifacts/art_excel.bin",
+              "sha256": "74d1c326ef65d5614ace6f35f211fd00621ab02dbb874dbb995d928e390ba6f7",
+              "size_bytes": 36
+            },
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.419478Z",
+              "path": "artifacts/art_json.bin",
+              "sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a",
+              "size_bytes": 46
+            },
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.420479Z",
+              "path": "artifacts/art_log.bin",
+              "sha256": "fc76a41c7b6788e81d18a0b4921e558663d91d53648b5feabf2a7c6a01b9283a",
+              "size_bytes": 14
+            },
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.420479Z",
+              "path": "artifacts/art_pdf.bin",
+              "sha256": "0c6f37ee8d599fa73ea837b5f85c228c369430285f7ddd06f8ce836e1ab1c94d",
+              "size_bytes": 16
+            },
+            {
+              "mode": "0o666",
+              "modified_at": "2026-12-20T17:18:06.418472Z",
+              "path": "artifacts/art_sheet.bin",
+              "sha256": "2d4beabb4384d6a9bde7d04153ff67c58fe9d8932984d58d6e2cd515a2c5a2d1",
+              "size_bytes": 144
+            }
+          ],
+          "root": "storage",
+          "total_bytes": 277
+        },
+        "database_dump": {
+          "mysqldump_version": "mysqldump  Ver 8.4.13 for Linux on x86_64 (MySQL Community Server - GPL)",
+          "path": "database.sql",
+          "sha256": "cb1ad52822ecb65423fd139b2bf7c6c4082ee5754f574a6be49f1f5c528d76bf",
+          "size_bytes": 95585
+        },
+        "consistency": {
+          "atomic_cross_resource_snapshot": false,
+          "database_before_after_match": true,
+          "methods": [
+            "schema objects, row counts, CHECKSUM TABLE values, and migration revision before/after",
+            "artifact object_ref/sha256/size_bytes against storage files",
+            "attachment tree metadata and SHA-256 rescan before/after copy"
+          ],
+          "quiesce_required": true,
+          "storage_before_after_match": true
+        }
+      }
+    },
+    "post_revocation": {
+      "directory": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation",
+      "result": {
+        "attachment_count": 6,
+        "attachment_directory_count": 1,
+        "attachments_aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "backup_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation",
+        "backup_id": "20261220T171833Z-80476e1f",
+        "database_dump_sha256": "d77730807fbb28d5a231dcedbf33d2d135a80711369ae2246818edadc8ee1bdc",
+        "elapsed_seconds": 1.978,
+        "manifest": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation\\manifest.json",
+        "manifest_sha256": "a86ec7ff2773d6a34f1a180bcd1ec55311f7d954232b1c24325f0a7810333e6b",
+        "manifest_size_bytes": 20669,
+        "status": "ok",
+        "table_checksum_count": 32
+      },
+      "manifest_summary": {
+        "backup_id": "20261220T171833Z-80476e1f",
+        "created_at": "2026-12-20T17:18:35.811780Z",
+        "git_head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+        "git_dirty": true,
+        "alembic_revisions": [
+          "b8e4f1c2a7d9"
+        ],
+        "database_dump_sha256": "d77730807fbb28d5a231dcedbf33d2d135a80711369ae2246818edadc8ee1bdc",
+        "attachments_aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "consistency": {
+          "atomic_cross_resource_snapshot": false,
+          "database_before_after_match": true,
+          "methods": [
+            "schema objects, row counts, CHECKSUM TABLE values, and migration revision before/after",
+            "artifact object_ref/sha256/size_bytes against storage files",
+            "attachment tree metadata and SHA-256 rescan before/after copy"
+          ],
+          "quiesce_required": true,
+          "storage_before_after_match": true
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "seed_all_source",
+      "description": "Source database was populated by the project seed_all tool.",
+      "status": "passed",
+      "observed": "seed_all True",
+      "expected": "seed_all True"
+    },
+    {
+      "id": "api_ready_source",
+      "description": "Recovered backend source reports database ready with process-local cache.",
+      "status": "passed",
+      "observed": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "memory"
+      },
+      "expected": {
+        "database": "ok",
+        "cache": "memory"
+      }
+    },
+    {
+      "id": "usage_event_first_accepted",
+      "description": "First delivery of the drill usage event was accepted.",
+      "status": "passed",
+      "observed": {
+        "status_code": 201,
+        "event_id": "evt_recovery_drill_20261220_1",
+        "fact_id": "f_a1c40a1f83c0",
+        "status": "accepted",
+        "duplicate": false
+      },
+      "expected": {
+        "status_code": 201,
+        "duplicate": false,
+        "status": "accepted"
+      }
+    },
+    {
+      "id": "artifact_download_request",
+      "description": "Application requested a protected download reference for t_json/v_json.",
+      "status": "passed",
+      "observed": {
+        "status_code": 201,
+        "body": {
+          "download_id": "dl_8483d6ff7d5a",
+          "version_id": "v_json",
+          "content_path": "/api/v1/downloads/dl_8483d6ff7d5a/content",
+          "expires_at": "2026-12-21T01:23:09+08:00",
+          "size_bytes": 46,
+          "sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a",
+          "person_id": "p_he"
+        }
+      },
+      "expected": {
+        "status_code": 201
+      }
+    },
+    {
+      "id": "artifact_http_hash",
+      "description": "Live downloaded attachment content matches database, storage, and response digest.",
+      "status": "passed",
+      "observed": {
+        "status_code": 200,
+        "content_sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a",
+        "response_sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a",
+        "storage_sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a"
+      },
+      "expected": {
+        "all_equal": true
+      }
+    },
+    {
+      "id": "download_completion_fact",
+      "description": "Completed HTTP download produced exactly one accepted completion fact.",
+      "status": "passed",
+      "observed": true,
+      "expected": true
+    },
+    {
+      "id": "ledger_seed_and_first_use",
+      "description": "Seed first-release +20 ledger and drill first-use +1 ledger are present.",
+      "status": "passed",
+      "observed": {
+        "sheet_first_listed": {
+          "entries": 1,
+          "points": 20
+        },
+        "drill_first_use": {
+          "entries": 1,
+          "points": 1
+        },
+        "event_rows": [
+          {
+            "id": "f_a1c40a1f83c0",
+            "type": "USE_SUCCEEDED",
+            "tool_id": "t_json",
+            "version_id": "v_json",
+            "person_id": "p_new",
+            "app_id": "app_1",
+            "status": "accepted",
+            "channel": "REST",
+            "event_id": "evt_recovery_drill_20261220_1",
+            "execution_id": "run_recovery_drill_20261220_1"
+          }
+        ]
+      },
+      "expected": {
+        "sheet_first_listed": {
+          "entries": 1,
+          "points": 20
+        },
+        "drill_first_use": {
+          "entries": 1,
+          "points": 1
+        },
+        "event_rows": 1
+      }
+    },
+    {
+      "id": "accepted_event_persisted_once",
+      "description": "Accepted event has one durable usage fact before backup.",
+      "status": "passed",
+      "observed": [
+        {
+          "id": "f_a1c40a1f83c0",
+          "type": "USE_SUCCEEDED",
+          "tool_id": "t_json",
+          "version_id": "v_json",
+          "person_id": "p_new",
+          "app_id": "app_1",
+          "status": "accepted",
+          "channel": "REST",
+          "event_id": "evt_recovery_drill_20261220_1",
+          "execution_id": "run_recovery_drill_20261220_1"
+        }
+      ],
+      "expected": {
+        "count": 1,
+        "fact_id": "f_a1c40a1f83c0",
+        "status": "accepted"
+      }
+    },
+    {
+      "id": "source_artifacts_database_match",
+      "description": "Source attachment files match artifact rows before backup.",
+      "status": "passed",
+      "observed": {
+        "file_count": 6,
+        "total_bytes": 277,
+        "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "db_matches_files": true,
+        "manifest_matches_files": true
+      },
+      "expected": {
+        "db_matches_files": true
+      }
+    },
+    {
+      "id": "source-stats-login_status",
+      "description": "Dev-session login succeeded for p_shen.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_effective_runs_status",
+      "description": "Statistics query effective_runs succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_active_users_status",
+      "description": "Statistics query active_users succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_contribution_status",
+      "description": "Statistics query contribution succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_downloads_status",
+      "description": "Statistics query downloads succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_downloaders_status",
+      "description": "Statistics query downloaders succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_first_releases_status",
+      "description": "Statistics query first_releases succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_source_automation_runs_status",
+      "description": "Statistics query automation_runs succeeded on source.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_reconcile_source",
+      "description": "Statistics API values reconcile with direct database queries on source.",
+      "status": "passed",
+      "observed": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "expected": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "details": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      }
+    },
+    {
+      "id": "api_stopped_source",
+      "description": "Backend source stopped and port 8035 is closed.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "port_open": false
+      },
+      "expected": {
+        "stopped": true,
+        "port_open": false
+      }
+    },
+    {
+      "id": "backup_manifest_complete",
+      "description": "Pre-revocation manifest records time, git, Alembic, dump digest, table checksums, attachment metadata, database references, and consistency checks.",
+      "status": "passed",
+      "observed": {
+        "backup_id": "20261220T171811Z-857942eb",
+        "created_at": "2026-12-20T17:18:14.243727Z",
+        "git_head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+        "git_dirty": true,
+        "alembic_revisions": [
+          "b8e4f1c2a7d9"
+        ],
+        "dump_sha256": "cb1ad52822ecb65423fd139b2bf7c6c4082ee5754f574a6be49f1f5c528d76bf",
+        "attachment_count": 6,
+        "attachment_directory_count": 1,
+        "table_checksum_count": 32,
+        "atomic_cross_resource_snapshot": false
+      },
+      "expected": {
+        "has_timestamp": true,
+        "has_git": true,
+        "has_alembic": true,
+        "attachment_count": 6,
+        "has_dump_sha256": true,
+        "has_table_checksums": true,
+        "atomic_cross_resource_snapshot": false
+      }
+    },
+    {
+      "id": "restore_refuses_corrupted_attachment",
+      "description": "Restore refuses tampered backup: restore_refuses_corrupted_attachment.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "target_database_created": false,
+        "target_storage_created": false,
+        "error_excerpt": " files do not match manifest entries: changed=artifacts/art_code.bin\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "target_database_created": false,
+        "target_storage_created": false
+      }
+    },
+    {
+      "id": "restore_refuses_missing_attachment",
+      "description": "Restore refuses tampered backup: restore_refuses_missing_attachment.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "target_database_created": false,
+        "target_storage_created": false,
+        "error_excerpt": " files do not match manifest entries: missing=artifacts/art_code.bin\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "target_database_created": false,
+        "target_storage_created": false
+      }
+    },
+    {
+      "id": "restore_refuses_artifact_reference_mismatch",
+      "description": "Restore refuses tampered backup: restore_refuses_artifact_reference_mismatch.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "target_database_created": false,
+        "target_storage_created": false,
+        "error_excerpt": " references do not match attachments: changed=artifacts/art_code.bin\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "target_database_created": false,
+        "target_storage_created": false
+      }
+    },
+    {
+      "id": "restore_refuses_modified_attachment_metadata",
+      "description": "Restore refuses tampered backup: restore_refuses_modified_attachment_metadata.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "target_database_created": false,
+        "target_storage_created": false,
+        "error_excerpt": " files do not match manifest entries: changed=artifacts/art_code.bin\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "target_database_created": false,
+        "target_storage_created": false
+      }
+    },
+    {
+      "id": "backup_interrupt_cleanup",
+      "description": "KeyboardInterrupt during backup removes staging output without altering the source database.",
+      "status": "passed",
+      "observed": {
+        "interrupt_propagated": true,
+        "probe_backup_created": false,
+        "staging_directories": [],
+        "source_database_exists": true
+      },
+      "expected": {
+        "interrupt_propagated": true,
+        "probe_backup_created": false,
+        "staging_directories": [],
+        "source_database_exists": true
+      }
+    },
+    {
+      "id": "restore_interrupt_cleanup",
+      "description": "KeyboardInterrupt during restore drops the new database, removes staging files, and preserves an empty target directory.",
+      "status": "passed",
+      "observed": {
+        "interrupt_propagated": true,
+        "target_database_exists": false,
+        "preexisting_empty_directory_preserved": true,
+        "staging_directories": []
+      },
+      "expected": {
+        "interrupt_propagated": true,
+        "target_database_exists": false,
+        "preexisting_empty_directory_preserved": true,
+        "staging_directories": []
+      }
+    },
+    {
+      "id": "restore_refuses_nonempty_storage",
+      "description": "Restore refuses an existing non-empty target storage directory.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "target_database_created": false,
+        "error_excerpt": "ject\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\source-storage\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "target_database_created": false
+      }
+    },
+    {
+      "id": "restore_b1_verification",
+      "description": "Restore verified manifest, dump digest, attachment metadata, database artifact references, schema counts, table checksums, and Alembic revision.",
+      "status": "passed",
+      "observed": {
+        "backup": {
+          "attachment_count": 6,
+          "attachment_directory_count": 1,
+          "attachment_metadata_match": true,
+          "attachment_total_bytes": 277,
+          "attachments_aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+          "backup_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation",
+          "backup_id": "20261220T171811Z-857942eb",
+          "created_at": "2026-12-20T17:18:14.243727Z",
+          "database_attachments_match": true,
+          "dump_sha256": "cb1ad52822ecb65423fd139b2bf7c6c4082ee5754f574a6be49f1f5c528d76bf",
+          "dump_size_bytes": 95585,
+          "git_dirty": true,
+          "git_head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+          "manifest_sha256": "bf90239ebd75157b255263e156e38e58d7ce869a49dea15a002386e0f6dcfccf"
+        },
+        "elapsed_seconds": 4.45,
+        "status": "ok",
+        "target": {
+          "alembic_current": "b8e4f1c2a7d9 (head)",
+          "alembic_revisions": [
+            "b8e4f1c2a7d9"
+          ],
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci",
+          "database": "easyhub_restore_dst",
+          "storage_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-pre-revocation",
+          "table_row_counts": {
+            "alembic_version": 1,
+            "app_request_logs": 3,
+            "application_delegations": 0,
+            "application_grant_requests": 0,
+            "application_grants": 1,
+            "applications": 1,
+            "approvals": 1,
+            "artifacts": 6,
+            "assignments": 30,
+            "audits": 0,
+            "departments": 4,
+            "domains": 5,
+            "downloads": 4,
+            "favorites": 3,
+            "idempotency_records": 1,
+            "memberships": 21,
+            "notifications": 8,
+            "organizations": 1,
+            "ownership_history": 10,
+            "persons": 21,
+            "previews": 0,
+            "review_revisions": 7,
+            "reviews": 7,
+            "roles": 7,
+            "score_causes": 27,
+            "score_entries": 28,
+            "sessions": 1,
+            "tool_versions": 11,
+            "tools": 10,
+            "transfers": 0,
+            "usage_conflicts": 0,
+            "usage_facts": 15
+          }
+        },
+        "verification": {
+          "alembic_revision_match": true,
+          "attachment_count": 6,
+          "attachment_directory_count": 1,
+          "attachment_hashes_match": true,
+          "attachment_metadata_match": true,
+          "attachment_total_bytes": 277,
+          "database_attachments_match": true,
+          "dump_sha256_match": true,
+          "manifest_verified": true,
+          "schema_objects_match": true,
+          "table_checksums_match": true,
+          "table_row_counts_match": true
+        }
+      },
+      "expected": {
+        "all_restore_verification_true": true
+      }
+    },
+    {
+      "id": "restored_attachments_b1_hash",
+      "description": "Every restored attachment hash matches manifest and artifact database rows.",
+      "status": "passed",
+      "observed": {
+        "file_count": 6,
+        "total_bytes": 277,
+        "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "db_matches_files": true,
+        "manifest_matches_files": true
+      },
+      "expected": {
+        "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "file_count": 6
+      }
+    },
+    {
+      "id": "restored_database_b1_matches_source",
+      "description": "Restored database ledger, facts, artifacts, row counts, and table checksums match source snapshot.",
+      "status": "passed",
+      "observed": {
+        "score_ledger_total": 197,
+        "usage_fact_count": 15,
+        "table_count": 32,
+        "table_checksum_count": 32,
+        "artifact_count": 6
+      },
+      "expected": {
+        "score_ledger_total": 197,
+        "usage_fact_count": 15,
+        "table_count": 32,
+        "table_checksum_count": 32,
+        "artifact_count": 6
+      }
+    },
+    {
+      "id": "restore_refuses_existing_database",
+      "description": "Restore refuses an existing target database and leaves it untouched.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "probe_storage_created": false,
+        "table_row_counts_unchanged": true,
+        "table_checksums_unchanged": true,
+        "error_excerpt": "get database already exists; refusing overwrite: easyhub_restore_dst\nEasyHub restore failed with exit code 2.\nAt F:\\Project\\EasyHub\\backend\\deploy\\restore-easyhub.ps1:74 char:5\n+     throw \"EasyHub restore failed with exit code $LASTEXITCODE.\"\n+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : OperationStopped: (EasyHub restore failed with exit code 2.:String) [], RuntimeException\n    + FullyQualifiedErrorId : EasyHub restore failed with exit code 2."
+      },
+      "expected": {
+        "exit_code_nonzero": true,
+        "probe_storage_created": false,
+        "table_row_counts_unchanged": true,
+        "table_checksums_unchanged": true
+      }
+    },
+    {
+      "id": "api_ready_target-pre-revocation",
+      "description": "Recovered backend target-pre-revocation reports database ready with process-local cache.",
+      "status": "passed",
+      "observed": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "memory"
+      },
+      "expected": {
+        "database": "ok",
+        "cache": "memory"
+      }
+    },
+    {
+      "id": "target-b1-stats-login_status",
+      "description": "Dev-session login succeeded for p_shen.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_effective_runs_status",
+      "description": "Statistics query effective_runs succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_active_users_status",
+      "description": "Statistics query active_users succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_contribution_status",
+      "description": "Statistics query contribution succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_downloads_status",
+      "description": "Statistics query downloads succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_downloaders_status",
+      "description": "Statistics query downloaders succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_first_releases_status",
+      "description": "Statistics query first_releases succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b1_automation_runs_status",
+      "description": "Statistics query automation_runs succeeded on restored-b1.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_reconcile_restored-b1",
+      "description": "Statistics API values reconcile with direct database queries on restored-b1.",
+      "status": "passed",
+      "observed": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "expected": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "details": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      }
+    },
+    {
+      "id": "statistics_source_b1_equal",
+      "description": "Restored pre-revocation statistics responses equal source responses.",
+      "status": "passed",
+      "observed": {
+        "restored": {
+          "effective_runs": {
+            "api": 11,
+            "database": 11
+          },
+          "active_users": {
+            "api": 6,
+            "database": 6
+          },
+          "downloads": {
+            "api": 4,
+            "database": 4
+          },
+          "downloaders": {
+            "api": 2,
+            "database": 2
+          },
+          "contribution": {
+            "api": 197,
+            "database": 197
+          },
+          "first_releases": {
+            "api": 8,
+            "database": 8
+          },
+          "automation_runs": {
+            "api": 0,
+            "database": 0
+          }
+        },
+        "source": {
+          "effective_runs": {
+            "api": 11,
+            "database": 11
+          },
+          "active_users": {
+            "api": 6,
+            "database": 6
+          },
+          "downloads": {
+            "api": 4,
+            "database": 4
+          },
+          "downloaders": {
+            "api": 2,
+            "database": 2
+          },
+          "contribution": {
+            "api": 197,
+            "database": 197
+          },
+          "first_releases": {
+            "api": 8,
+            "database": 8
+          },
+          "automation_runs": {
+            "api": 0,
+            "database": 0
+          }
+        }
+      },
+      "expected": {
+        "responses_equal": true,
+        "direct_metrics_equal": true
+      }
+    },
+    {
+      "id": "replay_duplicate_response",
+      "description": "Replaying the accepted event on restored data returns duplicate with the same fact.",
+      "status": "passed",
+      "observed": {
+        "status_code": 200,
+        "event_id": "evt_recovery_drill_20261220_1",
+        "fact_id": "f_a1c40a1f83c0",
+        "status": "accepted",
+        "duplicate": true
+      },
+      "expected": {
+        "status_code": 200,
+        "duplicate": true,
+        "fact_id": "f_a1c40a1f83c0"
+      }
+    },
+    {
+      "id": "replay_no_new_fact_or_score",
+      "description": "Duplicate replay adds no usage fact and no score entry.",
+      "status": "passed",
+      "observed": {
+        "facts_before": 15,
+        "facts_after": 15,
+        "score_entries_before": 28,
+        "score_entries_after": 28,
+        "score_total_before": 197,
+        "score_total_after": 197
+      },
+      "expected": {
+        "facts_delta": 0,
+        "score_entries_delta": 0,
+        "score_total_delta": 0
+      }
+    },
+    {
+      "id": "api_stopped_target-pre-revocation",
+      "description": "Backend target-pre-revocation stopped and port 8035 is closed.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "port_open": false
+      },
+      "expected": {
+        "stopped": true,
+        "port_open": false
+      }
+    },
+    {
+      "id": "api_ready_source-revocation",
+      "description": "Recovered backend source-revocation reports database ready with process-local cache.",
+      "status": "passed",
+      "observed": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "memory"
+      },
+      "expected": {
+        "database": "ok",
+        "cache": "memory"
+      }
+    },
+    {
+      "id": "source-owner-login_status",
+      "description": "Dev-session login succeeded for p_he.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "application_active_before_revoke",
+      "description": "Seed application is ACTIVE before revocation.",
+      "status": "passed",
+      "observed": {
+        "status_code": 200,
+        "status": "ACTIVE",
+        "etag": "\"1\""
+      },
+      "expected": {
+        "status_code": 200,
+        "status": "ACTIVE"
+      }
+    },
+    {
+      "id": "application_revoke_api",
+      "description": "Real revoke API marks application and active grant REVOKED.",
+      "status": "passed",
+      "observed": {
+        "response": {
+          "status_code": 200,
+          "status": "REVOKED",
+          "revision": 2,
+          "etag": "\"2\""
+        },
+        "application": {
+          "id": "app_1",
+          "status": "REVOKED",
+          "revision": 2
+        },
+        "grant": {
+          "id": "ag_1",
+          "status": "REVOKED",
+          "revision": 2,
+          "revoked_at": "2026-12-20T17:18:31"
+        }
+      },
+      "expected": {
+        "application_status": "REVOKED",
+        "grant_status": "REVOKED"
+      }
+    },
+    {
+      "id": "revocation_does_not_change_ledger",
+      "description": "Revocation itself does not alter usage facts or score ledger.",
+      "status": "passed",
+      "observed": {
+        "facts": 15,
+        "score_total": 197
+      },
+      "expected": {
+        "facts": 15,
+        "score_total": 197
+      }
+    },
+    {
+      "id": "api_stopped_source-revocation",
+      "description": "Backend source-revocation stopped and port 8035 is closed.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "port_open": false
+      },
+      "expected": {
+        "stopped": true,
+        "port_open": false
+      }
+    },
+    {
+      "id": "restore_b2_verification",
+      "description": "Post-revocation restore verified manifest, dump digest, attachment metadata, database artifact references, schema counts, table checksums, and Alembic revision.",
+      "status": "passed",
+      "observed": {
+        "backup": {
+          "attachment_count": 6,
+          "attachment_directory_count": 1,
+          "attachment_metadata_match": true,
+          "attachment_total_bytes": 277,
+          "attachments_aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+          "backup_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation",
+          "backup_id": "20261220T171833Z-80476e1f",
+          "created_at": "2026-12-20T17:18:35.811780Z",
+          "database_attachments_match": true,
+          "dump_sha256": "d77730807fbb28d5a231dcedbf33d2d135a80711369ae2246818edadc8ee1bdc",
+          "dump_size_bytes": 97242,
+          "git_dirty": true,
+          "git_head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+          "manifest_sha256": "a86ec7ff2773d6a34f1a180bcd1ec55311f7d954232b1c24325f0a7810333e6b"
+        },
+        "elapsed_seconds": 4.37,
+        "status": "ok",
+        "target": {
+          "alembic_current": "b8e4f1c2a7d9 (head)",
+          "alembic_revisions": [
+            "b8e4f1c2a7d9"
+          ],
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci",
+          "database": "easyhub_restore_dst",
+          "storage_dir": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-post-revocation",
+          "table_row_counts": {
+            "alembic_version": 1,
+            "app_request_logs": 4,
+            "application_delegations": 0,
+            "application_grant_requests": 0,
+            "application_grants": 1,
+            "applications": 1,
+            "approvals": 1,
+            "artifacts": 6,
+            "assignments": 30,
+            "audits": 1,
+            "departments": 4,
+            "domains": 5,
+            "downloads": 4,
+            "favorites": 3,
+            "idempotency_records": 2,
+            "memberships": 21,
+            "notifications": 8,
+            "organizations": 1,
+            "ownership_history": 10,
+            "persons": 21,
+            "previews": 0,
+            "review_revisions": 7,
+            "reviews": 7,
+            "roles": 7,
+            "score_causes": 27,
+            "score_entries": 28,
+            "sessions": 3,
+            "tool_versions": 11,
+            "tools": 10,
+            "transfers": 0,
+            "usage_conflicts": 0,
+            "usage_facts": 15
+          }
+        },
+        "verification": {
+          "alembic_revision_match": true,
+          "attachment_count": 6,
+          "attachment_directory_count": 1,
+          "attachment_hashes_match": true,
+          "attachment_metadata_match": true,
+          "attachment_total_bytes": 277,
+          "database_attachments_match": true,
+          "dump_sha256_match": true,
+          "manifest_verified": true,
+          "schema_objects_match": true,
+          "table_checksums_match": true,
+          "table_row_counts_match": true
+        }
+      },
+      "expected": {
+        "all_restore_verification_true": true
+      }
+    },
+    {
+      "id": "restored_attachments_b2_hash",
+      "description": "Post-revocation backup restores identical attachment hashes.",
+      "status": "passed",
+      "observed": {
+        "file_count": 6,
+        "total_bytes": 277,
+        "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "db_matches_files": true,
+        "manifest_matches_files": true
+      },
+      "expected": {
+        "aggregate_sha256": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+        "file_count": 6
+      }
+    },
+    {
+      "id": "restored_revoked_state_preserved",
+      "description": "Post-revocation backup restores application and grant in REVOKED state.",
+      "status": "passed",
+      "observed": {
+        "application": {
+          "id": "app_1",
+          "status": "REVOKED",
+          "revision": 2
+        },
+        "grant": {
+          "id": "ag_1",
+          "status": "REVOKED",
+          "revision": 2,
+          "revoked_at": "2026-12-20T17:18:31"
+        }
+      },
+      "expected": {
+        "application_status": "REVOKED",
+        "grant_status": "REVOKED"
+      }
+    },
+    {
+      "id": "restored_b2_ledger_matches",
+      "description": "Post-revocation restore preserves facts, score ledger, table counts, and table checksums.",
+      "status": "passed",
+      "observed": {
+        "usage_fact_count": 15,
+        "score_ledger_total": 197,
+        "table_count": 32,
+        "table_checksum_count": 32
+      },
+      "expected": {
+        "usage_fact_count": 15,
+        "score_ledger_total": 197,
+        "table_count": 32,
+        "table_checksum_count": 32
+      }
+    },
+    {
+      "id": "api_ready_target-post-revocation",
+      "description": "Recovered backend target-post-revocation reports database ready with process-local cache.",
+      "status": "passed",
+      "observed": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "memory"
+      },
+      "expected": {
+        "database": "ok",
+        "cache": "memory"
+      }
+    },
+    {
+      "id": "target-b2-owner-login_status",
+      "description": "Dev-session login succeeded for p_he.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "revoked_requests_denied",
+      "description": "Restored revoked application rejects tools, event replay, and resume requests.",
+      "status": "passed",
+      "observed": {
+        "tools": {
+          "status_code": 403,
+          "body": {
+            "code": "APP_DISABLED",
+            "message": "应用已撤销。",
+            "request_id": "req_eb2e8c98"
+          }
+        },
+        "replay": {
+          "status_code": 403,
+          "body": {
+            "code": "APP_DISABLED",
+            "message": "应用已撤销。",
+            "request_id": "req_4046251e"
+          }
+        },
+        "resume": {
+          "status_code": 403,
+          "body": {
+            "code": "APP_DISABLED",
+            "message": "应用已撤销，不能恢复。",
+            "request_id": "req_15b3e8d2"
+          }
+        }
+      },
+      "expected": {
+        "tools": {
+          "status_code": 403,
+          "code": "APP_DISABLED"
+        },
+        "replay": {
+          "status_code": 403,
+          "code": "APP_DISABLED"
+        },
+        "resume": {
+          "status_code": 403,
+          "code": "APP_DISABLED"
+        }
+      }
+    },
+    {
+      "id": "revoked_requests_no_ledger_change",
+      "description": "Denied requests after post-revocation restore add no facts or points and cannot revive grant.",
+      "status": "passed",
+      "observed": {
+        "facts_before": 15,
+        "facts_after": 15,
+        "score_entries_before": 28,
+        "score_entries_after": 28,
+        "score_total_before": 197,
+        "score_total_after": 197,
+        "application": {
+          "id": "app_1",
+          "status": "REVOKED",
+          "revision": 2
+        },
+        "grant": {
+          "id": "ag_1",
+          "status": "REVOKED",
+          "revision": 2,
+          "revoked_at": "2026-12-20T17:18:31"
+        }
+      },
+      "expected": {
+        "facts_delta": 0,
+        "score_entries_delta": 0,
+        "score_total_delta": 0,
+        "application_status": "REVOKED",
+        "grant_status": "REVOKED"
+      }
+    },
+    {
+      "id": "target-b2-stats-login_status",
+      "description": "Dev-session login succeeded for p_shen.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_effective_runs_status",
+      "description": "Statistics query effective_runs succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_active_users_status",
+      "description": "Statistics query active_users succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_contribution_status",
+      "description": "Statistics query contribution succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_downloads_status",
+      "description": "Statistics query downloads succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_downloaders_status",
+      "description": "Statistics query downloaders succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_first_releases_status",
+      "description": "Statistics query first_releases succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_restored-b2_automation_runs_status",
+      "description": "Statistics query automation_runs succeeded on restored-b2.",
+      "status": "passed",
+      "observed": 200,
+      "expected": 200
+    },
+    {
+      "id": "statistics_reconcile_restored-b2",
+      "description": "Statistics API values reconcile with direct database queries on restored-b2.",
+      "status": "passed",
+      "observed": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "expected": {
+        "effective_runs": 11,
+        "active_users": 6,
+        "downloads": 4,
+        "downloaders": 2,
+        "contribution": 197,
+        "first_releases": 8,
+        "automation_runs": 0
+      },
+      "details": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      }
+    },
+    {
+      "id": "statistics_source_b2_equal",
+      "description": "Post-revocation restored statistics equal source responses and direct database aggregates.",
+      "status": "passed",
+      "observed": {
+        "restored": {
+          "effective_runs": {
+            "api": 11,
+            "database": 11
+          },
+          "active_users": {
+            "api": 6,
+            "database": 6
+          },
+          "downloads": {
+            "api": 4,
+            "database": 4
+          },
+          "downloaders": {
+            "api": 2,
+            "database": 2
+          },
+          "contribution": {
+            "api": 197,
+            "database": 197
+          },
+          "first_releases": {
+            "api": 8,
+            "database": 8
+          },
+          "automation_runs": {
+            "api": 0,
+            "database": 0
+          }
+        },
+        "source": {
+          "effective_runs": {
+            "api": 11,
+            "database": 11
+          },
+          "active_users": {
+            "api": 6,
+            "database": 6
+          },
+          "downloads": {
+            "api": 4,
+            "database": 4
+          },
+          "downloaders": {
+            "api": 2,
+            "database": 2
+          },
+          "contribution": {
+            "api": 197,
+            "database": 197
+          },
+          "first_releases": {
+            "api": 8,
+            "database": 8
+          },
+          "automation_runs": {
+            "api": 0,
+            "database": 0
+          }
+        }
+      },
+      "expected": {
+        "responses_equal": true,
+        "direct_metrics_equal": true
+      }
+    },
+    {
+      "id": "api_stopped_target-post-revocation",
+      "description": "Backend target-post-revocation stopped and port 8035 is closed.",
+      "status": "passed",
+      "observed": {
+        "exit_code": 1,
+        "port_open": false
+      },
+      "expected": {
+        "stopped": true,
+        "port_open": false
+      }
+    }
+  ],
+  "key_measurements": {
+    "dataset": {
+      "seed_artifact_count": 6,
+      "attachment_total_bytes": 277,
+      "score_entries": 28,
+      "score_ledger_total": 197,
+      "score_by_reason": {
+        "FAVORITE": {
+          "entries": 3,
+          "points": 6
+        },
+        "FIRST_LISTED": {
+          "entries": 8,
+          "points": 160
+        },
+        "FIRST_USE": {
+          "entries": 10,
+          "points": 10
+        },
+        "POSITIVE_REVIEW": {
+          "entries": 7,
+          "points": 21
+        }
+      },
+      "first_release_sheet_points": 20,
+      "drill_first_use_points": 1,
+      "usage_fact_count": 15,
+      "usage_fact_groups": {
+        "DOWNLOAD_COMPLETED|accepted": 4,
+        "USE_SUCCEEDED|accepted": 11
+      }
+    },
+    "attachments": {
+      "sha256_aggregate": "eaeef557df6fa1d608bbcfcbd54e98d6db353133772e7d59fa8cf5319250ab15",
+      "files": [
+        {
+          "path": "artifacts/art_code.bin",
+          "size_bytes": 21,
+          "sha256": "bae2bf8c7090f7c17912c2014d4dd7056ec309298aca63cf68396596d0ed117d"
+        },
+        {
+          "path": "artifacts/art_excel.bin",
+          "size_bytes": 36,
+          "sha256": "74d1c326ef65d5614ace6f35f211fd00621ab02dbb874dbb995d928e390ba6f7"
+        },
+        {
+          "path": "artifacts/art_json.bin",
+          "size_bytes": 46,
+          "sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a"
+        },
+        {
+          "path": "artifacts/art_log.bin",
+          "size_bytes": 14,
+          "sha256": "fc76a41c7b6788e81d18a0b4921e558663d91d53648b5feabf2a7c6a01b9283a"
+        },
+        {
+          "path": "artifacts/art_pdf.bin",
+          "size_bytes": 16,
+          "sha256": "0c6f37ee8d599fa73ea837b5f85c228c369430285f7ddd06f8ce836e1ab1c94d"
+        },
+        {
+          "path": "artifacts/art_sheet.bin",
+          "size_bytes": 144,
+          "sha256": "2d4beabb4384d6a9bde7d04153ff67c58fe9d8932984d58d6e2cd515a2c5a2d1"
+        }
+      ],
+      "live_download_sha256": "c4c87a03fb56f64865b0627490858a7e99e7788c3f7dfd025e97a1938d1fc05a",
+      "live_download_bytes": 46
+    },
+    "database": {
+      "dump_sha256": "cb1ad52822ecb65423fd139b2bf7c6c4082ee5754f574a6be49f1f5c528d76bf",
+      "dump_size_bytes": 95585,
+      "row_counts": {
+        "alembic_version": 1,
+        "app_request_logs": 3,
+        "application_delegations": 0,
+        "application_grant_requests": 0,
+        "application_grants": 1,
+        "applications": 1,
+        "approvals": 1,
+        "artifacts": 6,
+        "assignments": 30,
+        "audits": 0,
+        "departments": 4,
+        "domains": 5,
+        "downloads": 4,
+        "favorites": 3,
+        "idempotency_records": 1,
+        "memberships": 21,
+        "notifications": 8,
+        "organizations": 1,
+        "ownership_history": 10,
+        "persons": 21,
+        "previews": 0,
+        "review_revisions": 7,
+        "reviews": 7,
+        "roles": 7,
+        "score_causes": 27,
+        "score_entries": 28,
+        "sessions": 1,
+        "tool_versions": 11,
+        "tools": 10,
+        "transfers": 0,
+        "usage_conflicts": 0,
+        "usage_facts": 15
+      },
+      "table_checksum_count": 32,
+      "alembic_revisions": [
+        "b8e4f1c2a7d9"
+      ],
+      "git_head": "a2149dfe23520b1e163945b06524bdd08c0918a3",
+      "git_dirty": true,
+      "git_tracked_diff_sha256": "80c487c3ad466671bb57b8eeda72ac37e8b745f32efdea096ec1c606ebc68170"
+    },
+    "backup_consistency": {
+      "atomic_cross_resource_snapshot": false,
+      "database_before_after_match": true,
+      "methods": [
+        "schema objects, row counts, CHECKSUM TABLE values, and migration revision before/after",
+        "artifact object_ref/sha256/size_bytes against storage files",
+        "attachment tree metadata and SHA-256 rescan before/after copy"
+      ],
+      "quiesce_required": true,
+      "storage_before_after_match": true
+    },
+    "idempotency": {
+      "event_id": "evt_recovery_drill_20261220_1",
+      "execution_id": "run_recovery_drill_20261220_1",
+      "fact_id": "f_a1c40a1f83c0",
+      "first_status_code": 201,
+      "replay_status_code": 200,
+      "replay_duplicate": true,
+      "fact_count_before_replay": 15,
+      "fact_count_after_replay": 15,
+      "score_total_before_replay": 197,
+      "score_total_after_replay": 197
+    },
+    "statistics": {
+      "period_from": "2026-09-22T00:00:00+08:00",
+      "period_to": "2026-12-22T00:00:00+08:00",
+      "source": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      },
+      "restored_pre_revocation": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      },
+      "restored_post_revocation": {
+        "effective_runs": {
+          "api": 11,
+          "database": 11
+        },
+        "active_users": {
+          "api": 6,
+          "database": 6
+        },
+        "downloads": {
+          "api": 4,
+          "database": 4
+        },
+        "downloaders": {
+          "api": 2,
+          "database": 2
+        },
+        "contribution": {
+          "api": 197,
+          "database": 197
+        },
+        "first_releases": {
+          "api": 8,
+          "database": 8
+        },
+        "automation_runs": {
+          "api": 0,
+          "database": 0
+        }
+      }
+    },
+    "revocation": {
+      "application_status": "REVOKED",
+      "grant_status": "REVOKED",
+      "tools_status_code": 403,
+      "replay_status_code": 403,
+      "resume_status_code": 403,
+      "facts_before_denied_requests": 15,
+      "facts_after_denied_requests": 15,
+      "score_total_before_denied_requests": 197,
+      "score_total_after_denied_requests": 197
+    },
+    "restored_latency_probe": {
+      "ready_ms": {
+        "samples": 25,
+        "p50": 5.772,
+        "p95": 24.506,
+        "max": 25.015
+      },
+      "statistics_ms": {
+        "samples": 15,
+        "p50": 11.354,
+        "p95": 27.217,
+        "max": 27.217
+      },
+      "method": "Sequential local probes against a small seed fixture; not a production capacity test."
+    }
+  },
+  "limitations": [
+    "This is an isolated local drill using the small seed_all fixture, not a production environment or production capacity sign-off.",
+    "MySQL logical dump does not include binlog/PITR; restoration loses transactions committed after the dump and revocation state committed only after the dump.",
+    "No offsite copy, object-storage replication, backup encryption/KMS, retention scheduler, or disaster-recovery network failure test was performed.",
+    "Redis cache was deliberately not used; process-local memory cache was exercised while MySQL and attachments were verified.",
+    "The database dump and attachment copy are not an atomic cross-resource snapshot; the drill stopped API writes before each backup, and operators must quiesce writes for production runs.",
+    "A DB backup taken before a later revocation can restore an older ACTIVE grant; operators must take a post-revocation backup (as B2 does here) or replay an append-only revocation journal before reopening traffic.",
+    "The source worktree was already dirty; git HEAD, dirty status, and tracked diff digest are recorded, but this run does not certify a clean candidate build.",
+    "Latency samples are small sequential local probes and do not replace the root specification's 10k/1M/50-concurrency capacity test."
+  ],
+  "cleanup": {
+    "backend_processes_stopped": true,
+    "port_8035_open": false,
+    "source_database_exists": false,
+    "target_database_exists": false,
+    "errors": [],
+    "containers_stopped_or_modified": false,
+    "retained_artifacts": {
+      "backup_pre_revocation": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-pre-revocation",
+      "backup_post_revocation": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\backup-post-revocation",
+      "restored_storage_pre_revocation": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-pre-revocation",
+      "restored_storage_post_revocation": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\restored-storage-post-revocation",
+      "source_storage": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\source-storage",
+      "logs": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery-drill\\logs",
+      "report": "F:\\Project\\EasyHub\\backend\\e2e\\rectification\\recovery_drill_report.json"
+    },
+    "status": "passed"
+  }
+}

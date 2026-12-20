@@ -12,7 +12,7 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, retryNotifications, apiReviewerView, apiOrgView, apiOrgLabel, apiCanCreate, apiCanRankings, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView, apiMe, apiUnreadCount, apiModuleErrors, loadApi, apiHasReview, restoreApi, publishDirty, apiCapabilities, apiCursors, loadMoreNotices, transferTargetId } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, retryNotifications, apiReviewerView, apiOrgView, apiOrgLabel, apiCanCreate, apiCanRankings, apiMe, apiUnreadCount, apiModuleErrors, loadApi, apiHasReview, restoreApi, publishDirty, apiCapabilities, apiCursors, loadMoreNotices, transferTargetId, apiProfileRole, apiProfileDepartment } from './store'
 import Approvals from './Approvals.vue'
 import OrgAdmin from './OrgAdmin.vue'
 import Rankings from './Rankings.vue'
@@ -35,6 +35,7 @@ import './daylight.css'
 import daylightMark from './assets/easyhub-logo.png'
 import nightMark from './assets/easyhub-logo-inverse.png'
 const deck=ref<InstanceType<typeof CommandDeck>>()
+const menuTrigger=ref<HTMLElement | null>(null)
 const themeKey=isDemo?'easyhub:showcase:v1:skin':'easyhub:skin'
 const dark=ref(false)
 try {dark.value=localStorage.getItem(themeKey)==='night-v2'} catch { /* Browser storage is optional. */ }
@@ -69,8 +70,25 @@ function isEditingTarget(target: EventTarget | null) {
     || target instanceof HTMLSelectElement
     || (target instanceof HTMLElement && target.isContentEditable)
 }
+function toggleMenu(name: string, event: MouseEvent) {
+  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  if (menu.value === name) {
+    menu.value = ''
+    return
+  }
+  menuTrigger.value = trigger
+  toggle(name)
+}
 function handleKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') { menu.value = ''; return }
+  if (e.key === 'Escape') {
+    const hadMenu = Boolean(menu.value)
+    menu.value = ''
+    if (hadMenu && menuTrigger.value) {
+      const trigger = menuTrigger.value
+      void nextTick(() => trigger.focus())
+    }
+    return
+  }
   if (e.key==='/' && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]') && !isEditingTarget(e.target)) {
     e.preventDefault(); menu.value = ''; if (market.value) market.value.focus();else deck.value?.open()
   }
@@ -121,37 +139,29 @@ onUnmounted(() => {
         </button>
         <nav class="row">
           <button v-for="p in pages" :key="p" :aria-current="page===p?'page':undefined" :class="{current:page===p}" @click="navigate(p)"><component :is="navIcons[p]" :size="17"/>{{ p }}</button>
-          <button v-if="reviewer || (apiMode && apiHasReview)" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="!apiMode && queue.length">{{ queue.length }}</sup></button>
-          <button v-if="canAdmin || (apiMode && apiOrgView)" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
+          <button v-if="!apiMode && reviewer" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="queue.length">{{ queue.length }}</sup></button>
+          <button v-if="!apiMode && canAdmin" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">系统管理</button>
         </nav>
         <div class="row actions">
           <CommandDeck ref="deck" v-model="dark"/>
           <AreaPicker v-if="!apiMode && (page==='工具集市'||page==='排行榜')"/>
-          <div class="anchor view-anchor" v-else @click.stop>
-            <button class="row view-picker" :title="apiMode ? (apiActiveView ? `${apiViewLabel(apiActiveView)} · ${apiActiveView.scope_label}` : '驾驶舱视角') : `${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
+          <div class="anchor view-anchor" v-else-if="!apiMode" @click.stop>
+            <button class="row view-picker" :title="`${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggleMenu('views', $event)">
               <Building2 :size="17"/>
-              <template v-if="apiMode && apiActiveView"><span>{{ apiActiveView.scope_label }}</span><span>{{ apiViewLabel(apiActiveView) }}</span></template>
-              <template v-else><span>{{ view.scope }}</span><span>{{ view.label }}</span></template>
+              <span>{{ view.scope }}</span><span>{{ view.label }}</span>
               <ChevronDown :size="14"/>
             </button>
             <div v-if="menu==='views'" class="popover view-options">
               <small>驾驶舱视角</small>
-              <template v-if="apiMode">
-                <button v-for="item in apiViews" :key="apiViewId(item)" :class="{accent: apiActiveView && apiViewId(item)===apiViewId(apiActiveView)}" @click="setApiView(item);menu=''">
-                  <span>{{ apiViewLabel(item) }} · {{ item.scope_label }}<small class="role-caption">{{ item.template_key === 'personal' ? '个人视角' : item.display_name }}</small></span><Check v-if="apiActiveView && apiViewId(item)===apiViewId(apiActiveView)" :size="16"/>
-                </button>
-              </template>
-              <template v-else>
-                <button v-for="v in views" :key="v.id" :class="{accent:v.id===view.id}" @click="selectView(v.id)">
-                  <span>{{ v.label }} · {{ v.scope }}<small class="role-caption">{{ roleName(v.roleId) }}</small></span><Check v-if="v.id===view.id" :size="16"/>
-                </button>
-              </template>
+              <button v-for="v in views" :key="v.id" :class="{accent:v.id===view.id}" @click="selectView(v.id)">
+                <span>{{ v.label }} · {{ v.scope }}<small class="role-caption">{{ roleName(v.roleId) }}</small></span><Check v-if="v.id===view.id" :size="16"/>
+              </button>
             </div>
           </div>
           <button v-if="!apiMode || apiCanCreate" class="primary launch" aria-label="发布工具" title="发布工具" @click="publish()"><Plus :size="19"/><span>发布工具</span></button>
-          <button class="icon-btn theme-switch" :title="dark?'切换浅色主题':'切换夜航主题'" :aria-label="dark?'切换浅色主题':'切换夜航主题'" @click="dark=!dark"><component :is="dark?Sun:Moon" :key="String(dark)" :size="19"/></button>
+          <button v-if="!apiMode" class="icon-btn theme-switch" :title="dark?'切换浅色主题':'切换夜航主题'" :aria-label="dark?'切换浅色主题':'切换夜航主题'" @click="dark=!dark"><component :is="dark?Sun:Moon" :key="String(dark)" :size="19"/></button>
           <div class="anchor" @click.stop>
-            <button class="icon-btn bell" :class="{dot:unread}" aria-label="通知" title="通知" @click="toggle('notices')"><Bell :size="21"/></button>
+            <button class="icon-btn bell" :class="{dot:unread}" :aria-expanded="menu==='notices'" aria-label="通知" title="通知" @click="toggleMenu('notices', $event)"><Bell :size="21"/></button>
             <div class="popover notes" v-if="menu==='notices'">
               <div class="row"><strong>消息通知</strong><button v-if="unread" class="accent" @click="markAllNotices">全部已读</button></div>
               <div v-if="apiMode && apiModuleErrors.notifications" class="notes-error">
@@ -164,23 +174,31 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="anchor" @click.stop>
-            <button class="user row" aria-label="个人菜单" @click="toggle('user')" :title="`${me.name} · ${accountRole(hub.uid)}`"><img :src="me.face" alt=""/><ChevronDown :size="14"/></button>
+            <button class="user row" :aria-expanded="menu==='user'" aria-label="个人菜单" @click="toggleMenu('user', $event)" :title="`${me.name} · ${apiMode ? apiProfileRole : accountRole(hub.uid)}`"><img :src="me.face" alt=""/><ChevronDown :size="14"/></button>
             <div class="popover usermenu" v-if="menu==='user'">
-              <div><strong>{{ me.name }}</strong><p class="minor">{{ me.domain }} · {{ accountRole(hub.uid) }}</p></div>
+              <div><strong>{{ me.name }}</strong><p class="minor">{{ apiMode ? (apiProfileDepartment || me.domain) : me.domain }} · {{ apiMode ? apiProfileRole : accountRole(hub.uid) }}</p></div>
+              <small v-if="apiMode" class="menu-section">我的内容</small>
               <button @click="toSpace('我的发布')"><UserRound/>我的发布</button>
               <button @click="toSpace('我维护')"><ShieldCheck/>我维护</button>
-              <button @click="toSpace('交接')"><ArrowRightLeft/>交接确认</button>
+              <button v-if="!apiMode" @click="toSpace('交接')"><ArrowRightLeft/>交接确认</button>
               <button @click="toSpace('草稿箱')"><Layers/>草稿箱</button>
               <button @click="toSpace('我的收藏')"><Bookmark/>我的收藏</button>
-              <button v-if="reviewer || (apiMode && apiHasReview)" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
-              <button class="admin-menu" v-if="canAdmin || (apiMode && apiOrgView)" @click="navigate('系统管理')"><Settings2/>{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
               <template v-if="apiMode">
+                <small v-if="apiHasReview || apiOrgView || apiCapabilities.has('app.metrics') || apiCapabilities.has('app.manage') || apiCapabilities.has('statistics.read') || apiCapabilities.has('audit.read')" class="menu-section">管理与查询</small>
+                <button v-if="apiHasReview" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
+                <button v-if="apiOrgView" @click="navigate('系统管理')"><Settings2/>{{ apiOrgLabel }}</button>
                 <button v-if="apiCapabilities.has('app.metrics') || apiCapabilities.has('app.manage')" @click="menu=''; modal='applications'"><Layers/>应用管理</button>
                 <button v-if="apiCapabilities.has('statistics.read')" @click="menu=''; modal='statistics'"><Gauge/>统计口径查询</button>
                 <button v-if="apiCapabilities.has('audit.read')" @click="menu=''; modal='audit'"><ShieldCheck/>操作审计</button>
+                <small class="menu-section">通用</small>
+              </template>
+              <template v-else>
+                <button v-if="reviewer" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
+                <button class="admin-menu" v-if="canAdmin" @click="navigate('系统管理')"><Settings2/>系统管理</button>
               </template>
               <button @click="modal='rules'"><Medal/>积分规则</button>
               <button class="menu-find" @click="deck?.open()"><Gauge/>快速搜索</button>
+              <button v-if="apiMode" @click="dark=!dark;menu=''"><component :is="dark?Sun:Moon"/>{{ dark ? '切换浅色主题' : '切换夜间主题' }}</button>
               <button v-if="!apiMode" @click="modal='switch'"><Users/>切换演示身份</button>
               <button v-else @click="logoutApi()"><LogOut/>退出登录</button>
               <small class="build-stamp-menu">构建：{{ buildLabel() }}</small>
@@ -241,6 +259,10 @@ onUnmounted(() => {
 .notes > button.load-more-link{justify-content:center;color:var(--orange);border-top:1px solid var(--line);border-radius:0 0 6px 6px;margin-top:4px}
 .notes-error{padding:10px 12px;margin:6px 0;border-radius:8px;background:#fff1ef;color:#9c3424;font-size:12px;line-height:1.6;display:flex;justify-content:space-between;gap:8px}
 .build-stamp-menu{display:block;padding:8px 12px 4px;color:#8a919e;font-size:10px;line-height:1.5;white-space:normal}
+.usermenu{width:min(252px,90vw)}
+.menu-section{display:block;padding:10px 12px 4px;margin-top:4px;border-top:1px solid var(--line);color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.02em}
+.usermenu > .menu-section + button{padding-top:7px}
+:global(.night) .usermenu{background:var(--panel);border-color:var(--line)}
 .pending-page{max-width:720px;margin:56px auto;padding:0 18px}
 .pending-card{border:1px solid var(--line);border-radius:16px;background:#fff;padding:28px;display:grid;gap:16px}
 .pending-card h1{font-size:24px;margin:0}

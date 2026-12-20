@@ -14,11 +14,20 @@ import {
   submitVersion,
   uploadArtifact,
 } from './api/client'
-import { kindToApi, payloadFromDraft } from './publishApi'
+import {
+  displayVersionChange,
+  kindToApi,
+  needsInheritedSourceConfirmation,
+  payloadFromDraft,
+  usesInheritedSource,
+  versionSourceSnapshot,
+} from './publishApi'
 import type { ApiCheckSummary, ApiDepartment, ApiDomain, ApiSubmitPreview } from './api/types'
 import AppIcon from './AppIcon.vue'
 
 const d = activeDraft.value!
+if (d.changeNote === undefined) d.changeNote = ''
+if (d.sourceConfirmed === undefined) d.sourceConfirmed = Boolean(d.api?.sourceConfirmed)
 const steps = ['基本信息', '接入说明', '范围确认']
 const fields: Partial<Record<Kind, string[]>> = {}
 const examples: Record<Kind, string[]> = {
@@ -38,6 +47,32 @@ const preview = ref<ApiSubmitPreview | null>(null)
 const previewError = ref('')
 const confirmOwnership = ref(false)
 const form = ref<HTMLFormElement>()
+
+const isSubsequentVersion = computed(() => Boolean(
+  apiMode && (d.api?.requiresChangeNote || d.api?.inheritedSource || d.api?.requiresSourceConfirmation),
+))
+const currentUsesInheritedSource = computed(() => usesInheritedSource(d))
+const inheritedSourceLabel = computed(() => {
+  const source = d.api?.initialSource
+  if (!source) return ''
+  if (source.type === 'URL') return `外链：${source.url || '未填写链接'}`
+  if (source.type === 'FILE') {
+    return `文件：${d.api?.artifactName || d.file?.name || '已上传附件'}`
+  }
+  return '未设置来源'
+})
+const updateNote = computed({
+  get: () => d.changeNote || '',
+  set: (value: string) => { d.changeNote = value },
+})
+const confirmInheritedSource = computed({
+  get: () => Boolean(d.sourceConfirmed),
+  set: (value: boolean) => { d.sourceConfirmed = value },
+})
+const previewChangeRows = computed(() => (preview.value?.changes || []).map(change => ({
+  ...change,
+  ...displayVersionChange(change),
+})))
 
 const ownDeptId = computed(() => apiMe.value?.department?.id || '')
 const ownDeptName = computed(() => apiMe.value?.department?.name || me.value.domain)
@@ -88,24 +123,32 @@ const apiVisibility = computed(() => {
 const dirtySignature = computed(() =>
   JSON.stringify([
     d.kind, d.name, d.version, d.desc, d.instructions, d.tags, d.area,
-    d.manifest, d.mode, d.url, d.file?.name, d.audience, d.targets,
+    d.manifest, d.mode, d.url, d.file?.name, d.file?.data,
+    pendingFile.value ? [pendingFile.value.name, pendingFile.value.size, pendingFile.value.lastModified] : null,
+    d.api?.artifactId || '',
+    d.audience, d.targets, d.changeNote || '', Boolean(d.sourceConfirmed),
   ]),
 )
+const savedSignature = ref(dirtySignature.value)
 
-watch(dirtySignature, (next, previous) => {
-  if (previous === undefined) return
-  dirty.value = true
-  publishDirty.value = true
-  if (apiMode && preview.value) {
-    preview.value = null
-    confirmOwnership.value = false
-    previewError.value = '内容或范围已修改，请重新生成确认单后再提交'
+watch(dirtySignature, (next) => {
+  const changed = next !== savedSignature.value
+  dirty.value = changed
+  if (changed) {
+    publishDirty.value = true
+    if (apiMode && preview.value) {
+      preview.value = null
+      confirmOwnership.value = false
+      previewError.value = '内容或范围已修改，请重新生成确认单后再提交'
+    }
   }
 })
 
-watch(d, (value) => {
-  publishDirty.value = Boolean(apiMode && (value.name || value.desc || value.instructions || value.url || value.file?.name))
-}, { deep: true })
+function markSaved() {
+  savedSignature.value = dirtySignature.value
+  dirty.value = false
+  publishDirty.value = false
+}
 
 onMounted(async () => {
   if (!apiMode) return
@@ -152,6 +195,12 @@ function localIssue() {
   if (!apiMode) return validateDraft(d, me.value, mine.value, d.step)
   const issue = validateDraft(d, me.value, mine.value, Math.min(d.step, 1))
   if (issue) return issue
+  if (d.step >= 1 && apiMode && isSubsequentVersion.value && !(d.changeNote || '').trim()) {
+    return { step: 1, message: '请填写本次更新说明' }
+  }
+  if (d.step >= 1 && apiMode && needsInheritedSourceConfirmation(d)) {
+    return { step: 1, message: '请确认是否沿用上一版本的文件或外链来源' }
+  }
   if (d.step >= 2 && d.audience === 'SELECTED' && !d.targets.length) {
     return { step: 2, message: '请至少选择一个其他部门' }
   }
@@ -178,20 +227,27 @@ function checkText(summary?: ApiCheckSummary | null) {
   return summary.state
 }
 
-function displayValue(value: unknown) {
-  if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    if ('mode' in obj) {
-      const labels: Record<string, string> = {
-        OWNER_ONLY: '仅本团队', OWNER_TREE: '本团队及下级', SELECTED: '指定团队', ORG: '全组织',
-      }
-      return String(labels[String(obj.mode)] || obj.mode)
-    }
-    if ('id' in obj && 'name' in obj) return String(obj.name)
-    return JSON.stringify(obj)
+function blockerStep(blocker: ApiSubmitPreview['blockers'][number]) {
+  const path = blocker.path || ''
+  if (path.startsWith('audience')) return 2
+  if (
+    blocker.code === 'SOURCE_CONFIRMATION_REQUIRED'
+    || blocker.code === 'CHANGE_NOTE_REQUIRED'
+    || path.startsWith('source')
+    || path === 'change_note'
+    || path === 'source_confirmation'
+    || path.startsWith('manifest')
+    || path === 'instructions'
+  ) {
+    return 1
   }
-  return String(value)
+  if (['name', 'summary', 'semver', 'kind', 'domain_id', 'tags'].includes(path)) return 0
+  return 1
+}
+
+function returnFromBlockers() {
+  const first = preview.value?.blockers?.[0]
+  move(first ? blockerStep(first) : 1)
 }
 
 function submit() {
@@ -279,14 +335,25 @@ async function persistApiDraft() {
     }
   }
   const patched = await patchVersion(versionId, etag!, body)
+  const patchedSource = versionSourceSnapshot(patched)
+  const sourceConfirmed = Boolean(patched.source_confirmed)
   d.api = {
     toolId,
     versionId,
     revision: patched.revision,
     etag: patched.etag || `"${patched.revision}"`,
-    artifactId: patched.source?.artifact_id || artifactId,
+    artifactId: patchedSource.artifactId || undefined,
     artifactName: patched.artifact?.filename || d.file?.name,
+    initialSource: patchedSource,
+    inheritedSource: Boolean(patched.inherited_source),
+    sourceConfirmed,
+    requiresSourceConfirmation: Boolean(patched.requires_source_confirmation),
+    requiresChangeNote: Boolean(patched.requires_change_note),
+    returnedReason: patched.returned_reason || d.api?.returnedReason,
   }
+  d.sourceConfirmed = sourceConfirmed
+  if (patched.change_note !== undefined) d.changeNote = patched.change_note
+  if (patched.returned_reason) d.reason = patched.returned_reason
   return { toolId, versionId, revision: patched.revision, etag: d.api.etag }
 }
 
@@ -297,8 +364,7 @@ async function saveDraftOnly() {
   try {
     await persistApiDraft()
     savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    dirty.value = false
-    publishDirty.value = false
+    markSaved()
     toast('草稿已保存到服务器')
     await refreshDrafts()
   } catch (err) {
@@ -316,8 +382,7 @@ async function preparePreview() {
   try {
     const saved = await persistApiDraft()
     savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    dirty.value = false
-    publishDirty.value = false
+    markSaved()
     const result = await submitPreview(saved.versionId)
     preview.value = result
     confirmOwnership.value = false
@@ -424,6 +489,19 @@ function attach(event: Event) {
         <label>标签（选填）<input v-model="d.tags" maxlength="55" placeholder="用空格或逗号分隔，最多 5 个"/></label></div>
     </div>
     <div v-else-if="d.step === 1" key="source" class="step" tabindex="-1">
+      <div v-if="apiMode && isSubsequentVersion" class="update-note panel-box">
+        <label>
+          本次更新说明
+          <textarea
+            v-model="updateNote"
+            rows="3"
+            maxlength="500"
+            required
+            placeholder="说明本版相对当前在架版本改了什么"
+          />
+        </label>
+        <small class="minor">新版本通过审核并上架前，旧版本仍保持可分发；更新说明会随确认单和审批详情展示。</small>
+      </div>
       <div class="source">
         <div class="row modes"><strong>工具来源</strong>
           <button v-for="m in (['url','file'] as const)" :key="m" type="button" :aria-pressed="d.mode === m" @click="d.mode = m; error = ''">
@@ -440,6 +518,22 @@ function attach(event: Event) {
         <small v-if="apiMode" class="minor policy-note">
           当前策略：{{ uploadPolicy.check_level === 'CONTENT' ? '内容检查（CONTENT）' : '仅基础格式检查（扩展名、大小、非空与 SHA-256），不做内容扫描' }} · 策略版本 {{ uploadPolicy.policy_revision }}
         </small>
+      </div>
+      <div v-if="apiMode && currentUsesInheritedSource" class="inherited-source">
+        <div>
+          <strong>沿用上一版本来源</strong>
+          <p class="minor">{{ inheritedSourceLabel }}</p>
+        </div>
+        <label>
+          <input
+            v-model="confirmInheritedSource"
+            type="checkbox"
+            :disabled="Boolean(d.api?.sourceConfirmed)"
+          />
+          我确认沿用当前在架版本的文件或外链来源
+        </label>
+        <small v-if="d.api?.sourceConfirmed" class="minor">已确认沿用，保存或提交时会继续使用该来源。</small>
+        <small v-else class="minor">如不沿用，请直接更换上方来源；更换来源后按新来源提交，无需勾选本项。</small>
       </div>
       <div class="two"><label>适用环境<input v-model.trim="d.manifest.environment" required maxlength="100" placeholder="系统、客户端或版本要求"/></label>
         <label>数据访问声明<input v-model.trim="d.manifest.access" required maxlength="150" placeholder="如：仅本地读取所选文件"/></label></div>
@@ -512,8 +606,8 @@ function attach(event: Event) {
             <div v-if="preview.changes?.length" class="changes">
               <strong>与当前在架版的差异</strong>
               <ul>
-                <li v-for="change in preview.changes" :key="change.field">
-                  {{ change.label || change.field }}：{{ displayValue(change.before) }} → {{ displayValue(change.after) }}
+                <li v-for="change in previewChangeRows" :key="change.field">
+                  {{ change.label || change.field }}：{{ change.before }} → {{ change.after }}
                 </li>
               </ul>
             </div>
@@ -532,7 +626,18 @@ function attach(event: Event) {
               <strong>还不能提交：</strong>
               <ul><li v-for="blocker in preview.blockers" :key="blocker.path">{{ blocker.message }}</li></ul>
             </div>
-            <button type="button" class="secondary small-btn" :disabled="busy" @click="preparePreview">返回修改 / 重新生成</button>
+            <div class="row preview-actions">
+              <button
+                v-if="preview.blockers?.length"
+                type="button"
+                class="secondary small-btn"
+                :disabled="busy"
+                @click="returnFromBlockers"
+              >
+                返回修改
+              </button>
+              <button type="button" class="secondary small-btn" :disabled="busy" @click="preparePreview">重新生成确认单</button>
+            </div>
           </section>
         </template>
         <div v-else class="preview-error">
@@ -585,6 +690,8 @@ dl{display:grid;grid-template-columns:70px minmax(0,1fr);margin:0;gap:10px;color
 .routing{padding:16px;background:#f7f8fa;display:grid;gap:12px;border-radius:8px;color:#606776}.routing div{gap:8px;flex-wrap:wrap}.routing strong{margin-left:auto;color:#313946}
 .panel-box{padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:#fafbfc;display:grid;gap:4px}
 .panel-box .choices{grid-template-columns:repeat(4,minmax(0,1fr))}
+.update-note{background:#fffaf5;border-color:#f1d2bd}.update-note textarea{width:100%;border:1px solid #dfe3ea;border-radius:8px;padding:9px 11px;font:inherit;resize:vertical;box-sizing:border-box;background:#fff}
+.inherited-source{padding:12px 14px;border-radius:9px;background:#f7f8fa;display:grid;gap:8px;font-size:13px}.inherited-source p{margin:3px 0 0}.inherited-source label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}.inherited-source input{width:16px;height:16px;margin:0}
 .server-preview{padding:16px;border:1px solid #f1d2bd;border-radius:12px;background:#fffaf5;display:grid;gap:12px}
 .preview-head{justify-content:space-between;align-items:flex-start;gap:10px}.preview-head h3{margin:0 0 3px;font-size:16px}
 .status-chip{font-size:11px;padding:3px 8px;border-radius:999px;background:#fff1e5;color:#9a3d0c;white-space:nowrap}
@@ -597,6 +704,7 @@ dl{display:grid;grid-template-columns:70px minmax(0,1fr);margin:0;gap:10px;color
 .preview-loading{display:flex;align-items:center;gap:10px;padding:14px;border-radius:9px;background:#f7f8fa;color:#4b5563;font-size:13px}
 .spinner{width:16px;height:16px;border:2px solid #e5e7eb;border-top-color:var(--orange);border-radius:50%;display:inline-block;animation:spin 1s linear infinite}
 .small-btn{justify-self:start;height:32px;font-size:12px;padding:0 10px}
+.preview-actions{justify-content:flex-start;gap:8px;flex-wrap:wrap}
 .policy-note{display:block;line-height:1.6}
 footer{position:sticky;bottom:0;background:white;border-top:1px solid var(--line);margin:3px calc(-1 * var(--pad)) 0;padding:16px var(--pad);z-index:1}
 .commands{gap:10px}.draft-btn{gap:6px;margin-right:auto;color:#505968}.draft-btn:hover{color:var(--orange)}.notice,.error{color:#b64314;background:#fff4ed;border-radius:6px;padding:10px 13px;font-size:13px}.error{margin-bottom:12px}.dirty-note{color:#92400e;font-size:12px;margin:0 0 8px}

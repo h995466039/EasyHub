@@ -208,9 +208,9 @@ try {
 | Cookie `easyhub_session` | 会话（HttpOnly） |
 | `Idempotency-Key` | 写请求幂等；客户端自动生成 |
 | `If-Match` | 评价修改/删除、审批、版本编辑等 |
-| `X-Assignment-Id` | 管理/驾驶舱视角；API 模式当前只用于 dashboard（未接） |
+| `X-Assignment-Id` | 管理/驾驶舱视角；写请求同时绑定幂等记录 |
 | `X-App-Key` | 开放平台应用（前端一般不使用） |
-| `X-Delegated-Person` | 应用下载委托用户（服务端/第三方使用） |
+| `X-Delegation-Token` | 本人在应用页或接入流程签发的一次性委托令牌（只存哈希，绑定单一 grant） |
 
 ---
 

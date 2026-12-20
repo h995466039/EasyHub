@@ -27,7 +27,7 @@ from ..serializers import (
     notification_payload,
     tool_cards,
 )
-from ..services import access, pagination, score
+from ..services import access, metrics_scope, pagination, recent, score
 from ..services.notify import mark_read, unread_count
 from ..services.validation import parse_time
 from ..timeutil import iso, now_utc
@@ -312,42 +312,21 @@ def get_recent_tools(
     db: OrmSession = Depends(get_db),
     person: Person = Depends(get_current_person),
     settings: Settings = Depends(get_settings),
+    kind: str | None = Query(None, pattern="^(used|acquired)$"),
     cursor: str | None = None,
     limit: int | None = 20,
 ):
-    department = access.primary_department(db, person)
-    rows = db.execute(
-        select(
-            UsageFact.tool_id,
-            func.max(UsageFact.occurred_at),
-            func.count(UsageFact.id),
-        )
-        .where(
-            UsageFact.person_id == person.id,
-            UsageFact.type == "USE_SUCCEEDED",
-            UsageFact.status == "accepted",
-        )
-        .group_by(UsageFact.tool_id)
-        .order_by(func.max(UsageFact.occurred_at).desc())
-    ).all()
-    visible_rows = []
-    for tool_id, last_used, runs in rows:
-        tool = db.get(Tool, tool_id)
-        if tool is not None and access.tool_visible(db, tool, person, department):
-            visible_rows.append((tool, last_used, int(runs or 0)))
-    fp = pagination.fingerprint(kind="me.recent", person=person.id)
-    window, next_cursor = pagination.paginate(visible_rows, cursor, fp, limit)
-    cards = tool_cards(db, [tool for tool, _, _ in window], person, settings.time_zone, department)
-    items = []
-    for card, (_tool, last_used, runs) in zip(cards, window, strict=False):
-        items.append(
-            {
-                "tool": card,
-                "last_used_at": iso(last_used, settings.time_zone),
-                "effective_runs": runs,
-            }
-        )
-    return pagination.page_response(items, next_cursor, total=len(visible_rows))
+    items, visible_count = recent.recent_tool_rows(
+        db,
+        person,
+        tz=settings.time_zone,
+        kind=kind,
+        limit=None,
+    )
+    fp = pagination.fingerprint(kind="me.recent", person=person.id, source=kind)
+    window, next_cursor = pagination.paginate(items, cursor, fp, limit)
+    items = window
+    return pagination.page_response(items, next_cursor, total=visible_count)
 
 
 @router.get("/me/contributions")
@@ -381,24 +360,36 @@ def get_my_contributions(
     window, next_cursor = pagination.paginate(entries, cursor, fp, limit)
     tool_ids = {entry.tool_id for entry in window}
     tools = {row.id: row for row in db.scalars(select(Tool).where(Tool.id.in_(tool_ids))).all()} if tool_ids else {}
-    items = [
-        {
+    department = access.primary_department(db, person)
+    items = []
+    for entry in window:
+        item = {
             "id": entry.id,
-            "tool_id": entry.tool_id,
-            "tool": (
-                {"id": tools[entry.tool_id].id, "name": tools[entry.tool_id].name}
-                if entry.tool_id in tools
-                else None
-            ),
             "reason": entry.reason,
             "delta": entry.delta,
             "occurred_at": iso(entry.occurred_at, settings.time_zone),
             "rule_version": entry.rule_version,
             "reversal_of": entry.reversal_of,
         }
-        for entry in window
-    ]
-    return pagination.page_response(items, next_cursor, total=len(entries))
+        tool = tools.get(entry.tool_id)
+        if tool is not None and access.tool_visible(db, tool, person, department):
+            item["tool_id"] = tool.id
+            item["tool"] = {"id": tool.id, "name": tool.name}
+        items.append(item)
+    all_net = sum(int(entry.delta or 0) for entry in entries)
+    breakdown: dict[str, int] = {}
+    for entry in entries:
+        breakdown[entry.reason] = breakdown.get(entry.reason, 0) + int(entry.delta or 0)
+    return pagination.page_response(
+        items,
+        next_cursor,
+        total=len(entries),
+        value=all_net,
+        net=all_net,
+        breakdown=breakdown,
+        scope="self_ledger",
+        rule_version=settings.score_rule_version,
+    )
 
 
 @router.get("/me/notifications")

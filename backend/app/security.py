@@ -70,14 +70,19 @@ def create_session(db: OrmSession, person_id: str, settings: Settings) -> str:
 def resolve_session(db: OrmSession, token: str | None, settings: Settings) -> Person | None:
     if not token:
         return None
-    row = db.get(Session, hash_token(token))
+    row = db.execute(
+        select(Session, Person)
+        .join(Person, Person.id == Session.person_id)
+        .where(Session.id == hash_token(token))
+    ).first()
     if row is None:
         return None
-    if row.expires_at <= now_utc():
-        db.delete(row)
+    session_row, person = row
+    if session_row.expires_at <= now_utc():
+        db.delete(session_row)
         db.commit()
         return None
-    return db.get(Person, row.person_id)
+    return person
 
 
 def destroy_session(db: OrmSession, token: str | None) -> None:
@@ -93,10 +98,21 @@ def application_from_key(db: OrmSession, key: str | None) -> Application | None:
     if not key:
         return None
     digest = hash_token(key)
-    rows = db.scalars(select(Application).where(Application.status == "ACTIVE")).all()
+    rows = db.scalars(select(Application)).all()
     for app in rows:
         if hmac.compare_digest(app.api_key_hash, digest):
             return app
+    return None
+
+
+def application_key_from_headers(headers) -> str | None:
+    """Extract an application credential from either supported header form."""
+    key = (headers.get("X-App-Key") or "").strip()
+    if key:
+        return key
+    authorization = headers.get("Authorization") or ""
+    if authorization.lower().startswith("bearer "):
+        return authorization[7:].strip() or None
     return None
 
 

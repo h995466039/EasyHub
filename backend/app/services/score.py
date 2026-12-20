@@ -231,6 +231,7 @@ def award(
     department_id: str | None = None,
     rule_version: str = "v1",
     delta: int | None = None,
+    department_path_ids: list[str] | None = None,
 ) -> ScoreEntry | None:
     """Append a positive score entry unless an unreversed cause exists."""
     beneficiary = person_id or tool.creator_id
@@ -255,6 +256,13 @@ def award(
         cause_id=cause_id,
         occurred_at=occurred_at,
     )
+    if hasattr(ScoreEntry, "department_path_ids"):
+        if department_path_ids is None:
+            from ..models import Department
+
+            department = db.get(Department, dept)
+            department_path_ids = list(department.path_ids or []) if department is not None else []
+        row.department_path_ids = list(department_path_ids or [])
     db.add(row)
     return row
 
@@ -286,6 +294,10 @@ def reverse(db: OrmSession, *, original: ScoreEntry, occurred_at: datetime) -> S
         reversal_of=original.id,
         occurred_at=occurred_at,
     )
+    if hasattr(ScoreEntry, "department_path_ids"):
+        row.department_path_ids = list(
+            getattr(original, "department_path_ids", None) or []
+        )
     db.add(row)
     return row
 

@@ -28,12 +28,13 @@ from ..serializers import (
     brief_person,
     person_primary_department_map,
 )
-from ..services import access, audit, score
+from ..services import access, audit, pagination, score, transfers as transfer_rules
 from ..services.artifacts import artifact_ready, check_summary
 from ..services.locking import lock_row
 from ..services.notify import notify
 from ..services.preconditions import etag, require_if_match
 from ..services.validation import semver_key
+from ..services.version_diff import version_changes
 from ..timeutil import iso, now_utc
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
@@ -92,6 +93,88 @@ def _assignment_can_see(
     return access.assignment_covers_department(db, assignment, approval.scope_id)
 
 
+def _approval_snapshot_row(
+    db: OrmSession, row: Approval, now
+) -> tuple:
+    submitter = db.get(Person, row.submitted_by_id)
+    tool = db.get(Tool, row.tool_id)
+    version = db.get(ToolVersion, row.version_id) if row.version_id else None
+    transfer = db.get(Transfer, row.transfer_id) if row.transfer_id else None
+    scope_department = (
+        db.get(Department, row.scope_id) if row.scope_kind != "ROOT" else None
+    )
+    return (
+        row.id,
+        row.revision,
+        row.subject_type,
+        row.tool_id,
+        row.version_id or "",
+        row.transfer_id or "",
+        row.submitted_by_id,
+        row.scope_kind,
+        row.scope_id,
+        row.scope_label,
+        row.state,
+        row.decided_by_id or "",
+        row.reason or "",
+        row.decided_at.isoformat() if row.decided_at else "",
+        row.due_at.isoformat() if row.due_at else "",
+        bool(row.due_at and row.due_at < now),
+        row.created_at.isoformat() if row.created_at else "",
+        (
+            submitter.id,
+            submitter.display_name,
+            submitter.avatar_url,
+        )
+        if submitter is not None
+        else None,
+        (
+            tool.id,
+            tool.revision,
+            tool.name,
+            tool.kind,
+            tool.status,
+            tool.creator_id,
+            tool.maintainer_id,
+            tool.owner_dept_id,
+            tool.audience_mode,
+            tuple(sorted(tool.audience_department_ids or [])),
+            tool.current_version_id or "",
+        )
+        if tool is not None
+        else None,
+        (
+            version.id,
+            version.revision,
+            version.tool_id,
+            version.semver,
+            version.state,
+            version.name,
+        )
+        if version is not None
+        else None,
+        (
+            transfer.id,
+            transfer.revision,
+            transfer.tool_id,
+            transfer.state,
+            transfer.from_dept_id,
+            transfer.to_dept_id,
+            transfer.from_maintainer_id,
+            transfer.to_maintainer_id,
+            transfer.created_by_id,
+        )
+        if transfer is not None
+        else None,
+        (
+            scope_department.id,
+            scope_department.name,
+        )
+        if scope_department is not None
+        else None,
+    )
+
+
 def _visible_approval(
     db: OrmSession, approval_id: str, person: Person, assignment: Assignment
 ) -> Approval:
@@ -104,6 +187,176 @@ def _visible_approval(
             "REVIEW_FORBIDDEN",
         )
     return approval
+
+
+def _can_view_reader_directory(role: Role | None) -> bool:
+    if not access.active_role(role):
+        return False
+    permissions = set(role.permission_keys or []) if role is not None else set()
+    return bool(permissions & {"directory.read", "departments.read"})
+
+
+_AUDIENCE_SUMMARY_LABELS = {
+    "OWNER_ONLY": "本部门直接共享",
+    "OWNER_TREE": "本部门及下级",
+    "SELECTED": "指定部门",
+    "ORG": "全组织",
+}
+
+
+def _redacted_audience(mode: str, summary: dict) -> dict:
+    direct = summary.get("direct_departments") or []
+    inherited = summary.get("inherited_departments") or []
+    has_inherited = bool(inherited or summary.get("has_inherited_readers"))
+    return {
+        "mode": mode,
+        "summary": {
+            "policy_version": summary.get("policy_version"),
+            "inheritance_policy": summary.get("inheritance_policy", "strict"),
+            "mode": mode,
+            "has_inherited_readers": has_inherited,
+            "selection_revision": summary.get("selection_revision"),
+            "reader_count": len(direct) + len(inherited),
+            "direct_label": _AUDIENCE_SUMMARY_LABELS.get(mode, mode),
+            "inherited_label": "另有上级继承读者" if has_inherited else "",
+            "redacted": True,
+        },
+    }
+
+
+def _redacted_diff_audience(value) -> dict:
+    data = value if isinstance(value, dict) else {}
+    mode = str(data.get("mode") or "")
+    return {
+        "mode": mode,
+        "policy_version": data.get("policy_version"),
+        "direct_label": _AUDIENCE_SUMMARY_LABELS.get(mode, mode or "共享范围"),
+        "inherited_label": "另有上级继承读者" if data.get("inherited_label") else "",
+        "reader_count": data.get("reader_count"),
+        "redacted": True,
+    }
+
+
+def _redacted_diff_audience_label(value) -> str:
+    data = value if isinstance(value, dict) else {}
+    mode = str(data.get("mode") or "")
+    label = _AUDIENCE_SUMMARY_LABELS.get(mode, mode or "共享范围")
+    if data.get("inherited_label"):
+        label += "；另有上级继承读者"
+    count = data.get("reader_count")
+    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+        label += f"（共 {count} 个可见部门）"
+    return label
+
+
+def _redact_version_changes(changes: list[dict]) -> list[dict]:
+    redacted: list[dict] = []
+    for change in changes:
+        if change.get("field") != "audience":
+            redacted.append(change)
+            continue
+        item = dict(change)
+        item["before"] = _redacted_diff_audience(change.get("before"))
+        item["after"] = _redacted_diff_audience(change.get("after"))
+        item["before_label"] = _redacted_diff_audience_label(change.get("before"))
+        item["after_label"] = _redacted_diff_audience_label(change.get("after"))
+        redacted.append(item)
+    return redacted
+
+
+def _approval_audience(
+    db: OrmSession,
+    mode: str,
+    owner_dept_id: str,
+    selected: list[str],
+    *,
+    revision: int,
+    can_view_directory: bool,
+) -> dict:
+    full = audience_payload(
+        db,
+        mode,
+        owner_dept_id,
+        selected,
+        revision=revision,
+    )
+    if can_view_directory:
+        return full
+    return _redacted_audience(mode, full["summary"])
+
+
+def _reader_map(summary: dict) -> dict[str, dict]:
+    readers: dict[str, dict] = {}
+    for visibility, key in (
+        ("direct", "direct_departments"),
+        ("inherited", "inherited_departments"),
+    ):
+        for item in summary.get(key, []):
+            readers.setdefault(
+                item["id"],
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "path_label": item.get("path_label") or item["name"],
+                    "visibility": visibility,
+                },
+            )
+    return readers
+
+
+def _approval_reader_changes(
+    current: dict,
+    proposed: dict,
+    *,
+    redacted: bool,
+) -> dict:
+    before = _reader_map(current)
+    after = _reader_map(proposed)
+
+    def rows(keys: set[str], source: dict[str, dict]) -> list[dict]:
+        return sorted(
+            (source[key] for key in keys),
+            key=lambda item: (item["path_label"], item["id"]),
+        )
+
+    added = rows(set(after) - set(before), after)
+    removed = rows(set(before) - set(after), before)
+    retained = rows(set(before) & set(after), after)
+    counts = {
+        "added": len(added),
+        "removed": len(removed),
+        "retained": len(retained),
+    }
+    if redacted:
+        return {
+            "redacted": True,
+            "added": [],
+            "removed": [],
+            "retained": [],
+            "counts": counts,
+            "policy_version": proposed.get("policy_version"),
+            "summary": (
+                f"新增读者 {counts['added']} 个；失去读者 {counts['removed']} 个；"
+                f"保留读者 {counts['retained']} 个。"
+                "当前任职未授予部门目录读取权限，具体名单已隐藏。"
+            ),
+        }
+
+    def names(items: list[dict]) -> str:
+        return "、".join(item["name"] for item in items) or "无"
+
+    return {
+        "redacted": False,
+        "added": added,
+        "removed": removed,
+        "retained": retained,
+        "counts": counts,
+        "policy_version": proposed.get("policy_version"),
+        "summary": (
+            f"新增读者：{names(added)}；失去读者：{names(removed)}；"
+            f"保留读者：{names(retained)}"
+        ),
+    }
 
 
 @router.get("")
@@ -120,8 +373,9 @@ def list_approvals(
 ):
     assignment = _selected_assignment(db, person, request)
     stmt = select(Approval).where(Approval.org_id == person.org_id)
-    if state and state.upper() != "ALL":
-        stmt = stmt.where(Approval.state == state.upper())
+    state_key = state.upper() if state and state.upper() != "ALL" else "ALL"
+    if state_key != "ALL":
+        stmt = stmt.where(Approval.state == state_key)
     if scope_id:
         stmt = stmt.where(Approval.scope_id == scope_id)
     now = now_utc()
@@ -135,15 +389,35 @@ def list_approvals(
     visible = [
         row for row in approvals if _assignment_can_see(db, assignment, row, person)
     ]
-    from ..services import pagination
-
+    scope_departments = access.assignment_scope_departments(db, assignment)
+    snapshot_rows = tuple(_approval_snapshot_row(db, row, now) for row in visible)
     fp = pagination.fingerprint(
         kind="approvals",
         person=person.id,
+        org_id=person.org_id,
         assignment=assignment.id,
-        state=state,
+        assignment_revision=assignment.revision,
+        assignment_scope=(
+            assignment.scope_kind,
+            assignment.scope_id,
+            bool(assignment.include_descendants),
+            tuple(sorted(scope_departments)),
+        ),
+        assignment_context=(
+            assignment.role_id,
+            assignment.scope_label or "",
+            assignment.valid_from.isoformat() if assignment.valid_from else "",
+            assignment.valid_to.isoformat() if assignment.valid_to else "",
+            assignment.revoked_at.isoformat() if assignment.revoked_at else "",
+        ),
+        assignment_scope_label=access.scope_label(db, assignment),
+        state=state_key,
         scope_id=scope_id,
         overdue=bool(overdue),
+        time_zone=settings.time_zone,
+        sort="created_at_desc,id_desc",
+        snapshot=snapshot_rows,
+        ordered=tuple(row.id for row in visible),
     )
     window, next_cursor = pagination.paginate(visible, cursor, fp, limit)
     items = []
@@ -153,7 +427,7 @@ def list_approvals(
         payload["assignment_id"] = assignment.id
         items.append(payload)
     total = len(visible)
-    if state and state.upper() == "OPEN":
+    if state_key == "OPEN":
         total = sum(1 for row in visible if row.state == "OPEN")
     return {
         "items": items,
@@ -187,6 +461,7 @@ def get_approval(
     )
     payload["reviewer"] = brief_person(person, people_depts.get(person.id))
     role = db.get(Role, assignment.role_id)
+    can_view_directory = _can_view_reader_directory(role)
     payload["review_assignment"] = {
         "id": assignment.id,
         "role_id": assignment.role_id,
@@ -218,6 +493,22 @@ def get_approval(
             if current is not None
             else None
         )
+        payload["ownership"] = {
+            "creator": brief_person(
+                db.get(Person, tool.creator_id),
+                people_depts.get(tool.creator_id),
+            ),
+            "origin_department": brief_department(
+                db.get(Department, tool.origin_dept_id)
+            ),
+            "owner_department": brief_department(
+                db.get(Department, tool.owner_dept_id)
+            ),
+            "maintainer": brief_person(
+                db.get(Person, tool.maintainer_id),
+                people_depts.get(tool.maintainer_id),
+            ),
+        }
     if version is not None:
         snapshot_name = version.name if version.name is not None else (tool.name if tool else "")
         snapshot_summary = version.summary if version.summary is not None else (tool.summary if tool else "")
@@ -251,45 +542,76 @@ def get_approval(
                 ),
             },
             "check_summary": check_summary(artifact, settings),
-            "audience": audience_payload(
+            "audience": _approval_audience(
                 db,
                 version.audience_mode,
                 tool.owner_dept_id if tool else "",
                 list(version.audience_department_ids or []),
                 revision=version.audience_revision or 1,
+                can_view_directory=can_view_directory,
             ),
             "submitted_at": iso(version.submitted_at, settings.time_zone),
         }
         # Declaration changes against the currently listed version, if any.
         current = db.get(ToolVersion, tool.current_version_id) if tool and tool.current_version_id else None
         if current is not None and current.id != version.id:
-            changes = []
-            for field, label in (
-                ("name", "名称"),
-                ("summary", "用途"),
-                ("instructions", "使用说明"),
-            ):
-                before = getattr(current, field)
-                if before is None:
-                    before = getattr(tool, field) if tool else ""
-                after = getattr(version, field)
-                if after is None:
-                    after = getattr(tool, field) if tool else ""
-                if before != after:
-                    changes.append({"field": field, "label": label, "before": before, "after": after})
-            if current.audience_mode != version.audience_mode or list(current.audience_department_ids or []) != list(version.audience_department_ids or []):
-                changes.append(
-                    {
-                        "field": "audience",
-                        "label": "共享范围",
-                        "before": {"mode": current.audience_mode, "departments": list(current.audience_department_ids or [])},
-                        "after": {"mode": version.audience_mode, "departments": list(version.audience_department_ids or [])},
-                    }
-                )
+            changes = version_changes(db, tool, version, settings)
+            if not can_view_directory:
+                changes = _redact_version_changes(changes)
             payload["changes"] = changes
     if approval.subject_type == "TRANSFER" and approval.transfer_id:
         transfer = db.get(Transfer, approval.transfer_id)
         if transfer is not None:
+            current_audience = None
+            proposed_audience = None
+            reader_changes = None
+            if tool is not None:
+                current_selected = list(tool.audience_department_ids or [])
+                proposed_selected = list(transfer.audience_department_ids or [])
+                current_summary = access.audience_summary(
+                    db,
+                    tool.audience_mode,
+                    tool.owner_dept_id,
+                    current_selected,
+                    revision=tool.revision,
+                )
+                proposed_summary = access.audience_summary(
+                    db,
+                    transfer.audience_mode,
+                    transfer.to_dept_id,
+                    proposed_selected,
+                    revision=tool.revision + 1,
+                )
+                current_audience = _approval_audience(
+                    db,
+                    tool.audience_mode,
+                    tool.owner_dept_id,
+                    current_selected,
+                    revision=tool.revision,
+                    can_view_directory=can_view_directory,
+                )
+                proposed_audience = _approval_audience(
+                    db,
+                    transfer.audience_mode,
+                    transfer.to_dept_id,
+                    proposed_selected,
+                    revision=tool.revision + 1,
+                    can_view_directory=can_view_directory,
+                )
+                reader_changes = _approval_reader_changes(
+                    current_summary,
+                    proposed_summary,
+                    redacted=not can_view_directory,
+                )
+            else:
+                proposed_audience = _approval_audience(
+                    db,
+                    transfer.audience_mode,
+                    transfer.to_dept_id,
+                    list(transfer.audience_department_ids or []),
+                    revision=1,
+                    can_view_directory=can_view_directory,
+                )
             payload["transfer"] = {
                 "id": transfer.id,
                 "from_department": brief_department(db.get(Department, transfer.from_dept_id)),
@@ -298,16 +620,22 @@ def get_approval(
                 "to_department_id": transfer.to_dept_id,
                 "from_maintainer": brief_person(db.get(Person, transfer.from_maintainer_id)),
                 "to_maintainer": brief_person(db.get(Person, transfer.to_maintainer_id)),
-                "audience": audience_payload(
-                    db,
-                    transfer.audience_mode,
-                    transfer.to_dept_id,
-                    list(transfer.audience_department_ids or []),
-                ),
+                "audience": proposed_audience,
+                "audience_summary": proposed_audience["summary"],
+                "current_audience": current_audience,
+                "proposed_audience": proposed_audience,
+                "reader_changes": reader_changes,
                 "reason": transfer.reason,
                 "state": transfer.state,
                 "returned_reason": transfer.returned_reason,
             }
+    if approval.subject_type == "RELIST" and tool is not None:
+        payload["reinstatement"] = {
+            "tool_id": tool.id,
+            "from_status": tool.status,
+            "current_version_id": version.id if version is not None else None,
+            "status_reason": tool.status_reason,
+        }
     payload["actions"] = ["approvals.decision"] if approval.state == "OPEN" else []
     payload["assignment_id"] = assignment.id
     return payload
@@ -324,6 +652,10 @@ def _apply_version_approval(
     version = lock_row(db, ToolVersion, approval.version_id or "")
     if tool is None or version is None:
         raise not_found("审批对象不存在。")
+    if version.tool_id != tool.id:
+        raise conflict("REVIEW_STALE", "版本已不属于当前工具，本次审批不再适用。")
+    if version.state != "PENDING":
+        raise conflict("VERSION_NOT_PENDING", "该版本已不在待审核状态。")
     if version.source_type == "FILE":
         artifact = db.get(Artifact, version.artifact_id) if version.artifact_id else None
         if not artifact_ready(artifact, settings):
@@ -375,10 +707,12 @@ def _apply_version_approval(
     tool.current_version_id = version.id
     tool.audience_mode = version.audience_mode
     tool.audience_department_ids = list(version.audience_department_ids or [])
-    tool.status = "LISTED"
-    tool.suspended_at = None
-    tool.archived_at = None
-    tool.status_reason = None
+    restricted = tool.status in {"ARCHIVED", "SUSPENDED"}
+    if not restricted:
+        tool.status = "LISTED"
+        tool.suspended_at = None
+        tool.archived_at = None
+        tool.status_reason = None
     tool.updated_at = now
     tool.revision += 1
     if tool.first_listed_at is None:
@@ -398,7 +732,12 @@ def _apply_version_approval(
             person_id=target,
             org_id=tool.org_id,
             type="version.approved",
-            text=f"「{tool.name}」{version.semver} 已通过审核并上架",
+            text=(
+                f"「{tool.name}」{version.semver} 已通过审核，"
+                "工具仍保持停止分发状态，需完成恢复复核"
+                if restricted
+                else f"「{tool.name}」{version.semver} 已通过审核并上架"
+            ),
             target_type="tool",
             target_id=tool.id,
         )
@@ -410,6 +749,53 @@ def _apply_transfer_approval(db: OrmSession, approval: Approval) -> Transfer:
     tool = lock_row(db, Tool, approval.tool_id)
     if transfer is None or tool is None:
         raise not_found("移交对象不存在。")
+    if transfer.state != "PENDING_APPROVAL":
+        raise conflict("TRANSFER_NOT_PENDING", "该移交已不在待审批状态。")
+    stale = transfer_rules.stale_reasons(db, transfer, tool)
+    if stale:
+        raise conflict(
+            "TRANSFER_STALE",
+            "工具归属、资格、政策或组织树已变化，请重新预览并发起移交。",
+            details={"reasons": stale},
+        )
+    if (
+        tool.owner_dept_id != transfer.from_dept_id
+        or tool.maintainer_id != transfer.from_maintainer_id
+        or tool.status != "LISTED"
+    ):
+        raise conflict(
+            "TRANSFER_STALE",
+            "工具归属、维护人或分发状态已变化，请重新预览并发起移交。",
+        )
+    recipient = db.get(Person, transfer.to_maintainer_id)
+    membership = (
+        access.active_membership(db, recipient.id, None, tool.org_id)
+        if recipient is not None
+        else None
+    )
+    target = db.get(Department, transfer.to_dept_id)
+    if (
+        recipient is None
+        or recipient.status != "ACTIVE"
+        or membership is None
+        or membership.department_id != transfer.to_dept_id
+        or target is None
+        or target.status != "ACTIVE"
+    ):
+        raise conflict(
+            "TRANSFER_STALE",
+            "接收部门或维护人的资格已变化，请重新预览并发起移交。",
+        )
+    if db.scalars(
+        select(ToolVersion).where(
+            ToolVersion.tool_id == tool.id,
+            ToolVersion.state.in_(("DRAFT", "PENDING", "RETURNED")),
+        )
+    ).first() is not None:
+        raise conflict(
+            "TRANSFER_STALE",
+            "工具出现了未决版本申报，请先处理后再复核移交。",
+        )
     now = now_utc()
     tool.owner_dept_id = transfer.to_dept_id
     tool.maintainer_id = transfer.to_maintainer_id
@@ -444,6 +830,43 @@ def _apply_transfer_approval(db: OrmSession, approval: Approval) -> Transfer:
     return transfer
 
 
+def _apply_relist_approval(
+    db: OrmSession, approval: Approval, settings: Settings
+) -> Tool:
+    tool = lock_row(db, Tool, approval.tool_id)
+    if tool is None:
+        raise not_found("工具不存在。")
+    if tool.status not in {"ARCHIVED", "SUSPENDED"}:
+        raise conflict("REVIEW_STALE", "工具的恢复状态已变化，本次复核不再适用。")
+    version = db.get(ToolVersion, tool.current_version_id) if tool.current_version_id else None
+    if version is None or version.state != "APPROVED":
+        raise conflict("NO_APPROVED_VERSION", "没有可恢复的已批准版本。")
+    if version.source_type == "FILE":
+        artifact = db.get(Artifact, version.artifact_id) if version.artifact_id else None
+        if not artifact_ready(artifact, settings):
+            raise conflict("ARTIFACT_NOT_READY", "当前附件未通过检查，不能恢复分发。")
+    now = now_utc()
+    before_status = tool.status
+    tool.status = "LISTED"
+    tool.archived_at = None
+    tool.suspended_at = None
+    tool.status_reason = None
+    tool.revision += 1
+    tool.updated_at = now
+    for target in {tool.creator_id, tool.maintainer_id}:
+        notify(
+            db,
+            person_id=target,
+            org_id=tool.org_id,
+            type="tool.relisted",
+            text=f"「{tool.name}」已复核恢复上架",
+            target_type="tool",
+            target_id=tool.id,
+        )
+    db.flush()
+    return tool
+
+
 @router.post("/{approval_id}/decision")
 def decide_approval(
     approval_id: str,
@@ -476,12 +899,51 @@ def decide_approval(
                 "退回时必须填写原因。",
                 [{"path": "reason", "message": "请填写退回原因"}],
             )
+    if payload.decision == "approve" and approval.subject_type == "TRANSFER":
+        transfer = lock_row(db, Transfer, approval.transfer_id or "")
+        tool = lock_row(db, Tool, approval.tool_id)
+        if transfer is not None:
+            stale = transfer_rules.stale_reasons(db, transfer, tool)
+            if stale:
+                transfer_rules.mark_stale(
+                    db, transfer, stale, actor_id=person.id
+                )
+                audit.record(
+                    db,
+                    actor=person,
+                    assignment=assignment,
+                    action="approval.transfer_stale",
+                    object_type="approval",
+                    object_id=approval.id,
+                    object_snapshot={
+                        "tool_id": approval.tool_id,
+                        "transfer_id": transfer.id,
+                    },
+                    after={
+                        "decision": "returned_by_system",
+                        "transfer_state": transfer.state,
+                        "approval_state": approval.state,
+                        "reasons": stale,
+                    },
+                    reason="移交依据已变化，原确认失效。",
+                    request_id=request.state.request_id,
+                )
+                db.commit()
+                raise conflict(
+                    "TRANSFER_STALE",
+                    "移交依据已变化，任务已自动退回，请重新预览并发起移交。",
+                    details={"reasons": stale},
+                )
     version_state = None
     transfer_state = None
+    tool_state = None
     if payload.decision == "approve":
         if approval.subject_type == "TRANSFER":
             transfer = _apply_transfer_approval(db, approval)
             transfer_state = transfer.state
+        elif approval.subject_type == "RELIST":
+            tool = _apply_relist_approval(db, approval, settings)
+            tool_state = tool.status
         else:
             version = _apply_version_approval(db, approval, person, assignment, settings)
             version_state = version.state
@@ -534,6 +996,21 @@ def decide_approval(
                         target_type="version",
                         target_id=version.id,
                     )
+        elif approval.subject_type == "RELIST":
+            tool = db.get(Tool, approval.tool_id)
+            targets = {approval.submitted_by_id}
+            if tool is not None:
+                targets.update({tool.creator_id, tool.maintainer_id})
+            for target in targets:
+                notify(
+                    db,
+                    person_id=target,
+                    org_id=approval.org_id,
+                    type="tool.relist_returned",
+                    text=f"「{tool.name if tool else approval.tool_id}」恢复上架被退回：{reason}",
+                    target_type="approval",
+                    target_id=approval.id,
+                )
         approval.state = "RETURNED"
     approval.decided_by_id = person.id
     approval.reason = reason or None
@@ -556,6 +1033,7 @@ def decide_approval(
             "reason": reason or None,
             "version_state": version_state,
             "transfer_state": transfer_state,
+            "tool_state": tool_state,
             "subject_type": approval.subject_type,
         },
         reason=reason or None,
@@ -572,6 +1050,7 @@ def decide_approval(
         "transfer_id": approval.transfer_id,
         "version_state": version_state,
         "transfer_state": transfer_state,
+        "tool_state": tool_state,
         "reason": approval.reason,
         "decided_at": iso(approval.decided_at, settings.time_zone),
         "assignment_id": assignment.id,

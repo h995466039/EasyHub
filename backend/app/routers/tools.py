@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
 from ..config import Settings
-from ..deps import get_current_person, get_db, get_settings
-from ..errors import conflict, forbidden, invalid, not_found
+from ..deps import get_current_person, get_db, get_optional_person, get_settings
+from ..errors import conflict, forbidden, invalid, not_found, unauthenticated
 from ..ids import new_id
 from ..models import (
-    Domain,
     Favorite,
     Person,
     Review,
@@ -30,12 +27,14 @@ from ..serializers import (
     tool_detail,
     version_payload,
 )
-from ..services import access, catalog, pagination, score, toolstats
-from ..services.cache import cache_get, cache_set
+from ..services import access, catalog, metrics_scope, orgtree, pagination, score, toolstats
+from ..services.catalog_query import facets_for, query_tools
+from ..services.cache import cache_cleanup, cache_get, cache_set
 from ..services.locking import lock_row
 from ..services.notify import notify
 from ..services.preconditions import etag, if_none_match_star, require_if_match
-from ..services.validation import normalize_key, semver_key
+from ..services.validation import semver_key
+from ..security import application_key_from_headers
 from ..timeutil import iso, now_utc
 
 router = APIRouter(prefix="/tools", tags=["tools"])
@@ -51,9 +50,15 @@ def _load_tool(db: OrmSession, tool_id: str) -> Tool:
 
 
 def _require_visible(
-    db: OrmSession, tool: Tool, person: Person, department
+    db: OrmSession,
+    tool: Tool,
+    person: Person,
+    department,
+    departments=None,
 ) -> None:
-    if tool.org_id != person.org_id or not access.tool_visible(db, tool, person, department):
+    if tool.org_id != person.org_id or not access.tool_visible(
+        db, tool, person, department, departments
+    ):
         raise not_found()
 
 
@@ -73,10 +78,11 @@ def _rating(db: OrmSession, tool_id: str) -> tuple[int, float | None]:
 
 
 @router.get("")
+@cache_cleanup
 def list_tools(
     request: Request,
     db: OrmSession = Depends(get_db),
-    person: Person = Depends(get_current_person),
+    person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
     q: str | None = None,
     kind: str | None = None,
@@ -91,11 +97,50 @@ def list_tools(
     cursor: str | None = None,
     limit: int | None = None,
 ):
+    if application_key_from_headers(request.headers):
+        from .applications import _app_key, app_list_tools
+
+        app = _app_key(request, db, settings)
+        return app_list_tools(
+            app.id,
+            request,
+            db,
+            settings,
+            q=q,
+            kind=kind,
+            owner_dept_id=owner_dept_id,
+            domain_id=domain_id,
+            author_id=author_id,
+            tag=tag,
+            min_rating=min_rating,
+            limited_only=limited_only,
+            sort=sort,
+            cursor=cursor,
+            limit=limit,
+            include_facets=include_facets,
+        )
+    if person is None:
+        raise unauthenticated()
     if sort not in SORTS:
-        raise invalid("不支持的排序方式。", [{"path": "sort", "message": "请选择已定义的排序值"}])
+        raise invalid(
+            "不支持的排序方式。",
+            [{"path": "sort", "message": "请选择已定义的排序值"}],
+        )
+    all_departments = orgtree.all_departments(db, person.org_id)
+    department = access.primary_department(
+        db, person, departments=all_departments
+    )
+    # Writes bump the shared cache epoch in middleware.  Keeping the key
+    # independent of the full catalog snapshot lets cached reads return before
+    # loading every authorized tool; a 10k-tool catalog otherwise turns each
+    # cache hit into a full-table Python scan.
     cache_key = (
         "tools",
         person.id,
+        department.id if department else None,
+        db.info.get("audience_inheritance_policy", "strict"),
+        settings.file_check_level,
+        settings.file_check_policy_revision,
         q,
         kind,
         domain_id,
@@ -112,146 +157,108 @@ def list_tools(
     cached_payload = cache_get(request.app, cache_key)
     if cached_payload is not None:
         return cached_payload
-    department = access.primary_department(db, person)
-    tools = catalog.visible_listed(db, person, department)
-    creators = catalog.creators(db, tools)
-    all_ids = [row.id for row in tools]
-    stats = toolstats.stats_for(db, all_ids)
-    scores = toolstats.scores_for(db, all_ids)
-
-    terms = [normalize_key(part) for part in (q or "").split() if part.strip()]
-
-    def matches(tool: Tool, *, apply_tag: bool) -> bool:
-        if kind and tool.kind != kind:
-            return False
-        if owner_dept_id and tool.owner_dept_id != owner_dept_id:
-            return False
-        if author_id and tool.creator_id != author_id:
-            return False
-        if limited_only and tool.audience_mode == "ORG":
-            return False
-        if terms:
-            creator = creators.get(tool.creator_id)
-            haystack = " ".join(
-                [
-                    tool.name,
-                    tool.summary,
-                    tool.instructions,
-                    creator.display_name if creator else "",
-                    " ".join(tool.tags or []),
-                ]
-            ).casefold()
-            if not all(term in haystack for term in terms):
-                return False
-        if apply_tag and tag and not any(
-            normalize_key(item) == normalize_key(tag) for item in (tool.tags or [])
-        ):
-            return False
-        if min_rating is not None:
-            bucket = stats.get(tool.id, {})
-            value = bucket.get("rating_avg")
-            if value is None or value < min_rating:
-                return False
-        return True
-
-    def apply_domain(rows: list[Tool], value: str | None) -> list[Tool]:
-        if not value:
-            return rows
-        return [row for row in rows if row.domain_id == value]
-
-    filtered_no_domain = [row for row in tools if matches(row, apply_tag=True)]
-    filtered = apply_domain(filtered_no_domain, domain_id)
-    filtered_no_tag = apply_domain(
-        [row for row in tools if matches(row, apply_tag=False)], domain_id
+    visible = catalog.visible_listed(
+        db,
+        person,
+        department,
+        departments=all_departments,
     )
-
-    if sort == "score":
-        filtered.sort(key=lambda row: (-scores.get(row.id, 0), row.id))
-    elif sort == "downloads":
-        filtered.sort(key=lambda row: (-stats.get(row.id, {}).get("downloads", 0), row.id))
-    elif sort == "rating":
-        exact = toolstats.rating_exact(db, [row.id for row in filtered])
-
-        def rating_key(row: Tool) -> tuple[float, str]:
-            count, total = exact.get(row.id, (0, 0))
-            return (-(total / count) if count else 10_000.0, row.id)
-
-        filtered.sort(key=rating_key)
-    elif sort == "favorites":
-        filtered.sort(key=lambda row: (-stats.get(row.id, {}).get("favorites", 0), row.id))
-    else:
-        filtered.sort(key=lambda row: (-row.updated_at.timestamp(), row.id))
-
-    fp = pagination.fingerprint(
-        kind="tools",
-        person=person.id,
+    filtered_page, filtered_total = query_tools(
+        db,
+        visible,
+        person=person,
         q=q,
-        kind_filter=kind,
+        kind=kind,
         domain_id=domain_id,
         owner_dept_id=owner_dept_id,
-        sort=sort,
         author_id=author_id,
         tag=tag,
         min_rating=min_rating,
         limited_only=limited_only,
+        sort=sort,
+        cursor=cursor,
+        limit=limit,
+        fingerprint_kind="tools",
     )
-    window, next_cursor = pagination.paginate(filtered, cursor, fp, limit)
-    cards = tool_cards(db, window, person, settings.time_zone, department)
-    payload = pagination.page_response(cards, next_cursor, total=len(filtered))
-
+    cards = tool_cards(
+        db,
+        filtered_page[0],
+        person,
+        settings.time_zone,
+        department,
+        settings=settings,
+        all_departments=all_departments,
+        include_org_department_lists=False,
+    )
+    payload = pagination.page_response(cards, filtered_page[1], total=filtered_total)
     if include_facets:
-        domain_counts = Counter(
-            row.domain_id for row in filtered_no_domain if row.domain_id
+        payload["facets"] = facets_for(
+            db,
+            visible,
+            q=q,
+            kind=kind,
+            domain_id=domain_id,
+            owner_dept_id=owner_dept_id,
+            author_id=author_id,
+            tag=tag,
+            min_rating=min_rating,
+            limited_only=limited_only,
         )
-        domains = {
-            row.id: row
-            for row in db.scalars(
-                select(Domain).where(Domain.id.in_(list(domain_counts.keys())))
-            ).all()
-        }
-        tag_counts: Counter[str] = Counter()
-        for row in filtered_no_tag:
-            for item in row.tags or []:
-                tag_counts[item] += 1
-        payload["facets"] = {
-            "domains": [
-                {
-                    "id": domain_id_value,
-                    "display_name": domains[domain_id_value].display_name,
-                    "count": count,
-                }
-                for domain_id_value, count in sorted(
-                    domain_counts.items(), key=lambda item: (-item[1], item[0])
-                )
-                if domain_id_value in domains
-            ],
-            "tags": [
-                {"name": name, "count": count}
-                for name, count in sorted(
-                    tag_counts.items(), key=lambda item: (-item[1], item[0])
-                )[:20]
-            ],
-        }
     cache_set(request.app, cache_key, payload, settings.cache_ttl_seconds)
     return payload
 
 
 @router.get("/{tool_id}")
+@cache_cleanup
 def get_tool(
     tool_id: str,
     request: Request,
     response: Response,
     db: OrmSession = Depends(get_db),
-    person: Person = Depends(get_current_person),
+    person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
 ):
+    if application_key_from_headers(request.headers):
+        from .applications import _app_key, app_tool_detail
+
+        app = _app_key(request, db, settings)
+        payload = app_tool_detail(
+            app.id, tool_id, request, db, settings
+        )
+        tool = db.get(Tool, tool_id)
+        if tool is not None:
+            response.headers["ETag"] = etag(tool.revision)
+        response.headers["Cache-Control"] = "no-store"
+        return payload
+    if person is None:
+        raise unauthenticated()
     tool = _load_tool(db, tool_id)
-    department = access.primary_department(db, person)
-    _require_visible(db, tool, person, department)
-    cache_key = ("tool_detail", person.id, tool.id)
+    all_departments = orgtree.all_departments(db, person.org_id)
+    department = access.primary_department(
+        db, person, departments=all_departments
+    )
+    _require_visible(db, tool, person, department, all_departments)
+    cache_key = (
+        "tool_detail",
+        person.id,
+        department.id if department else None,
+        tool.id,
+        tool.revision,
+        db.info.get("audience_inheritance_policy", "strict"),
+        settings.file_check_level,
+        settings.file_check_policy_revision,
+    )
     payload = cache_get(request.app, cache_key)
     if payload is None:
-        payload = tool_detail(db, tool, person, settings.time_zone, department)
+        payload = tool_detail(
+            db,
+            tool,
+            person,
+            settings.time_zone,
+            department,
+            settings=settings,
+            all_departments=all_departments,
+        )
         cache_set(request.app, cache_key, payload, settings.cache_ttl_seconds)
     response.headers["ETag"] = etag(tool.revision)
     response.headers["Cache-Control"] = "no-store"
@@ -261,10 +268,18 @@ def get_tool(
 @router.get("/{tool_id}/versions")
 def list_versions(
     tool_id: str,
+    request: Request,
     db: OrmSession = Depends(get_db),
-    person: Person = Depends(get_current_person),
+    person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
 ):
+    if application_key_from_headers(request.headers):
+        from .applications import _app_key, app_tool_versions
+
+        app = _app_key(request, db, settings)
+        return app_tool_versions(app.id, tool_id, request, db, settings)
+    if person is None:
+        raise unauthenticated()
     tool = _load_tool(db, tool_id)
     department = access.primary_department(db, person)
     _require_visible(db, tool, person, department)
@@ -284,7 +299,14 @@ def list_versions(
     visible.sort(key=lambda version: semver_key(version.semver or "0.0.0"), reverse=True)
     return {
         "items": [
-            version_payload(db, tool, version, person, settings.time_zone)
+            version_payload(
+                db,
+                tool,
+                version,
+                person,
+                settings.time_zone,
+                settings=settings,
+            )
             for version in visible
         ],
         "next_cursor": None,
@@ -298,28 +320,65 @@ def list_reviews(
     db: OrmSession = Depends(get_db),
     person: Person = Depends(get_current_person),
     settings: Settings = Depends(get_settings),
+    version_id: str | None = None,
     cursor: str | None = None,
     limit: int | None = 20,
 ):
     tool = _load_tool(db, tool_id)
     department = access.primary_department(db, person)
     _require_visible(db, tool, person, department)
+    version_filter = None
+    if version_id:
+        version_filter = db.get(ToolVersion, version_id)
+        if version_filter is None or version_filter.tool_id != tool.id:
+            raise not_found("版本不存在或不可见。")
+        if not access.version_visible(
+            db, tool, version_filter, person, department
+        ):
+            raise not_found("版本不存在或不可见。")
+    stmt = select(Review).where(Review.tool_id == tool.id, Review.state == "ACTIVE")
+    if version_filter is not None:
+        stmt = stmt.where(Review.version_id == version_filter.id)
     rows = list(
         db.scalars(
-            select(Review)
-            .where(Review.tool_id == tool.id, Review.state == "ACTIVE")
-            .order_by(Review.updated_at.desc(), Review.id.desc())
+            stmt.order_by(Review.updated_at.desc(), Review.id.desc())
         ).all()
     )
-    fp = pagination.fingerprint(kind="tool.reviews", tool=tool.id, person=person.id)
+    fp = pagination.fingerprint(
+        kind="tool.reviews",
+        tool=tool.id,
+        person=person.id,
+        version_id=version_filter.id if version_filter is not None else None,
+    )
     window, next_cursor = pagination.paginate(rows, cursor, fp, limit)
-    count, average = _rating(db, tool.id)
-    latest = db.scalars(
+    if version_filter is not None:
+        count = len(rows)
+        total_score = sum(row.score for row in rows)
+        average = round(total_score / count, 2) if count else None
+    else:
+        count, average = _rating(db, tool.id)
+    overall_latest = db.scalars(
         select(Review)
         .where(Review.tool_id == tool.id, Review.person_id == person.id)
         .order_by(Review.revision.desc(), Review.id.desc())
     ).first()
-    mine = latest if latest is not None and latest.state == "ACTIVE" else None
+    selected_latest = overall_latest
+    if (
+        version_filter is not None
+        and overall_latest is not None
+        and overall_latest.version_id != version_filter.id
+    ):
+        selected_latest = None
+    mine = (
+        selected_latest
+        if selected_latest is not None and selected_latest.state == "ACTIVE"
+        else None
+    )
+    mine_any_version = (
+        overall_latest
+        if overall_latest is not None and overall_latest.state == "ACTIVE"
+        else None
+    )
     authors = person_map(db, {row.person_id for row in window})
     return {
         "items": [
@@ -330,8 +389,25 @@ def list_reviews(
         "total": count,
         "rating_avg": average,
         "my_review": review_payload(db, mine, settings.time_zone) if mine else None,
-        "my_review_state": latest.state if latest is not None else "NONE",
-        "my_review_etag": f'"{latest.revision}"' if latest is not None else None,
+        "my_review_state": selected_latest.state if selected_latest is not None else "NONE",
+        "my_review_etag": (
+            etag(selected_latest.revision) if selected_latest is not None else None
+        ),
+        "my_review_any_version": (
+            review_payload(db, mine_any_version, settings.time_zone)
+            if mine_any_version
+            else None
+        ),
+        "my_review_tool_state": (
+            overall_latest.state if overall_latest is not None else "NONE"
+        ),
+        "my_review_tool_etag": (
+            etag(overall_latest.revision) if overall_latest is not None else None
+        ),
+        "my_review_tool_version_id": (
+            mine_any_version.version_id if mine_any_version is not None else None
+        ),
+        "version_id": version_filter.id if version_filter is not None else None,
     }
 
 
@@ -470,6 +546,8 @@ def upsert_review(
             score=payload.score,
             text=payload.text.strip(),
             state="ACTIVE",
+            created_at=now,
+            updated_at=now,
         )
         db.add(review)
         db.flush()
@@ -482,6 +560,7 @@ def upsert_review(
         review.text = payload.text.strip()
         review.state = "ACTIVE"
         review.revision += 1
+        review.updated_at = now
 
     positive = review.score >= 4
     previous_positive = False
@@ -502,6 +581,7 @@ def upsert_review(
             state=review.state,
             version_id=review.version_id,
             actor_id=person.id,
+            created_at=now,
         )
     )
     cause = f"review:{tool.id}:{person.id}"
@@ -565,6 +645,7 @@ def delete_review(
     was_positive = review.score >= 4
     review.state = "RETRACTED"
     review.revision += 1
+    review.updated_at = now
     db.add(
         ReviewRevision(
             review_id=review.id,
@@ -573,6 +654,7 @@ def delete_review(
             state="RETRACTED",
             version_id=review.version_id,
             actor_id=person.id,
+            created_at=now,
         )
     )
     if was_positive:
@@ -599,21 +681,35 @@ def delete_review(
 def open_link(
     tool_id: str,
     payload: VersionRef,
+    request: Request,
     db: OrmSession = Depends(get_db),
-    person: Person = Depends(get_current_person),
+    person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
 ):
+    if application_key_from_headers(request.headers):
+        from .applications import _app_key, _open_link_for_app
+
+        app = _app_key(request, db, settings)
+        return _open_link_for_app(app, tool_id, payload, request, db, settings)
+    if person is None:
+        raise unauthenticated()
     tool = _load_tool(db, tool_id)
     department = access.primary_department(db, person)
     _require_visible(db, tool, person, department)
+    if tool.status != "LISTED":
+        raise conflict("TOOL_NOT_LISTED", "该工具当前不可访问或已下架。")
     version = db.get(ToolVersion, payload.version_id)
     if version is None or version.tool_id != tool.id:
+        raise not_found()
+    if version.state != "APPROVED":
         raise not_found()
     if not access.version_visible(db, tool, version, person, department):
         raise not_found()
     if version.source_type != "URL" or not version.https_url:
         raise conflict("NOT_A_LINK", "该版本是文件资源，不提供外链访问。")
     now = now_utc()
+    provider_dept_id = score.owner_at(db, tool, now)
+    consumer_dept_id = department.id if department else None
     fact = UsageFact(
         org_id=tool.org_id,
         type="LINK_OPEN",
@@ -622,8 +718,10 @@ def open_link(
         person_id=person.id,
         channel="WEB",
         occurred_at=now,
-        provider_dept_id=score.owner_at(db, tool, now),
-        consumer_dept_id=department.id if department else None,
+        provider_dept_id=provider_dept_id,
+        consumer_dept_id=consumer_dept_id,
+        provider_path_ids=metrics_scope.department_path(db, provider_dept_id),
+        consumer_path_ids=metrics_scope.department_path(db, consumer_dept_id),
         source_ref=new_id("lo"),
     )
     db.add(fact)

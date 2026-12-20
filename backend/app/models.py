@@ -231,6 +231,7 @@ class ToolVersion(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     returned_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     # Immutable declaration snapshot for this version. Draft edits only touch
     # these columns; Tool listed projection is switched on approval.
     kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -326,6 +327,11 @@ class Transfer(Base):
     sender_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     receiver_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     effective_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    tool_revision_at_start: Mapped[int] = mapped_column(Integer, default=1)
+    policy_version: Mapped[str] = mapped_column(String(32), default="D1-strict-v1")
+    from_membership_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    to_membership_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    approval_scope: Mapped[dict] = mapped_column(JSON, default=dict)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
 
@@ -345,6 +351,7 @@ class Download(Base):
     artifact_id: Mapped[str] = mapped_column(String(40))
     person_id: Mapped[str] = mapped_column(String(40))
     app_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    delegation_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     assignment_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="PENDING")  # PENDING|COMPLETED|EXPIRED
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
@@ -358,12 +365,30 @@ class UsageFact(Base):
     __tablename__ = "usage_facts"
     __table_args__ = (
         UniqueConstraint("org_id", "app_id", "event_id", name="uq_fact_event"),
-        UniqueConstraint("org_id", "tool_id", "execution_id", "type", name="uq_fact_execution"),
+        Index(
+            "ux_fact_execution_cross_source",
+            "org_id",
+            "tool_id",
+            "execution_id",
+            unique=True,
+        ),
         Index("ix_fact_occurred", "org_id", "occurred_at"),
         Index("ix_fact_tool", "tool_id", "type"),
         Index("ix_fact_type_time", "org_id", "type", "occurred_at"),
         Index("ix_fact_provider_time", "org_id", "provider_dept_id", "occurred_at"),
         Index("ix_fact_consumer_time", "org_id", "consumer_dept_id", "occurred_at"),
+        Index(
+            "ix_fact_stats_cover",
+            "org_id",
+            "type",
+            "status",
+            "occurred_at",
+            "provider_dept_id",
+            "consumer_dept_id",
+            "person_id",
+            "tool_id",
+            "version_id",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("f"))
@@ -380,6 +405,8 @@ class UsageFact(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
     provider_dept_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     consumer_dept_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    provider_path_ids: Mapped[list] = mapped_column(JSON, default=list)
+    consumer_path_ids: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="accepted")
     source_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -400,12 +427,42 @@ class ScoreEntry(Base):
     person_id: Mapped[str] = mapped_column(String(40))
     tool_id: Mapped[str] = mapped_column(String(40))
     department_id: Mapped[str] = mapped_column(String(40))
+    department_path_ids: Mapped[list] = mapped_column(JSON, default=list)
     reason: Mapped[str] = mapped_column(String(32))  # FIRST_LISTED | FIRST_USE | FAVORITE | POSITIVE_REVIEW
     delta: Mapped[int] = mapped_column(Integer)
     rule_version: Mapped[str] = mapped_column(String(16), default="v1")
     cause_id: Mapped[str] = mapped_column(String(120))
     reversal_of: Mapped[str | None] = mapped_column(String(40), nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class UsageConflict(Base):
+    """Persisted cross-source execution conflict awaiting manual review."""
+
+    __tablename__ = "usage_conflicts"
+    __table_args__ = (
+        Index("ix_usage_conflict_org", "org_id", "status", "created_at"),
+        Index("ix_usage_conflict_execution", "org_id", "tool_id", "execution_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("uc"))
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    app_id: Mapped[str] = mapped_column(String(40))
+    event_id: Mapped[str] = mapped_column(String(80))
+    execution_id: Mapped[str] = mapped_column(String(120))
+    tool_id: Mapped[str] = mapped_column(String(40))
+    version_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    person_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    type: Mapped[str] = mapped_column(String(32))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime)
+    existing_fact_id: Mapped[str] = mapped_column(String(40))
+    conflict_kind: Mapped[str] = mapped_column(String(32), default="EXECUTION_CONFLICT")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="pending_review")
+    resolved_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolution_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
 
 
@@ -597,9 +654,57 @@ class ApplicationGrant(Base):
     scopes: Mapped[list] = mapped_column(JSON, default=list)
     audience_mode: Mapped[str] = mapped_column(String(16), default="OWNER_ONLY")
     audience_department_ids: Mapped[list] = mapped_column(JSON, default=list)
+    delegation_mode: Mapped[str] = mapped_column(String(16), default="NONE")
     valid_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="ACTIVE")
     revision: Mapped[int] = mapped_column(Integer, default=1)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class ApplicationGrantRequest(Base):
+    """A separately approved application scope/audience proposal."""
+
+    __tablename__ = "application_grant_requests"
+    __table_args__ = (
+        Index("ix_grant_request_app", "org_id", "app_id", "created_at"),
+        Index("ix_grant_request_state", "org_id", "state", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("agr"))
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    app_id: Mapped[str] = mapped_column(String(40))
+    requester_id: Mapped[str] = mapped_column(String(40))
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    audience_mode: Mapped[str] = mapped_column(String(16), default="OWNER_ONLY")
+    audience_department_ids: Mapped[list] = mapped_column(JSON, default=list)
+    delegation_mode: Mapped[str] = mapped_column(String(16), default="NONE")
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    purpose: Mapped[str] = mapped_column(Text, default="")
+    state: Mapped[str] = mapped_column(String(16), default="PENDING")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    supersedes_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    grant_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    decided_assignment_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class ApplicationDelegation(Base):
+    __tablename__ = "application_delegations"
+    __table_args__ = (
+        Index("ix_app_delegation_app_person", "org_id", "app_id", "person_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("adeg"))
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    app_id: Mapped[str] = mapped_column(String(40), index=True)
+    person_id: Mapped[str] = mapped_column(String(40), index=True)
+    grant_id: Mapped[str] = mapped_column(String(40), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
 

@@ -44,6 +44,7 @@ class Settings:
     session_ttl_hours: int = 12
     download_ttl_seconds: int = 300
     preview_ttl_seconds: int = 600
+    delegation_token_ttl_seconds: int = 3600
     idempotency_ttl_hours: int = 24
     max_upload_bytes: int = 10 * 1024 * 1024
     max_json_bytes: int = 1024 * 1024
@@ -58,6 +59,7 @@ class Settings:
         ".yaml",
     )
     low_sample_threshold: int = 5
+    audience_inheritance_policy: str = "strict"
     score_rule_version: str = "v1"
     # BASIC: extension/size/non-empty/sha256 only (never claim content scan).
     # CONTENT: require a real content scanner; unverified uploads stay unlisted.
@@ -81,6 +83,7 @@ class Settings:
     log_requests: bool = False
     allow_sqlite_production: bool = False
     cache_ttl_seconds: int = 15
+    statistics_cache_ttl_seconds: int = 300
     cache_max_entries: int = 500
     cache_namespace: str = "easyhub"
     redis_url: str | None = None
@@ -121,6 +124,11 @@ class Settings:
             problems.append("wildcard CORS is not allowed in production")
         if not self.time_zone.strip():
             problems.append("EASYHUB_TIME_ZONE must be set")
+        if self.file_check_level.strip().upper() != "CONTENT":
+            problems.append(
+                "EASYHUB_FILE_CHECK_LEVEL must be CONTENT in production; "
+                "BASIC only performs format checks and cannot release production artifacts"
+            )
         if problems:
             raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
@@ -153,11 +161,17 @@ class Settings:
             session_ttl_hours=_int("EASYHUB_SESSION_TTL_HOURS", 12),
             download_ttl_seconds=_int("EASYHUB_DOWNLOAD_TTL_SECONDS", 300),
             preview_ttl_seconds=_int("EASYHUB_PREVIEW_TTL_SECONDS", 600),
+            delegation_token_ttl_seconds=_int(
+                "EASYHUB_DELEGATION_TOKEN_TTL_SECONDS", 3600
+            ),
             idempotency_ttl_hours=_int("EASYHUB_IDEMPOTENCY_TTL_HOURS", 24),
             max_upload_bytes=_int("EASYHUB_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
             max_json_bytes=_int("EASYHUB_MAX_JSON_BYTES", 1024 * 1024),
             allowed_extensions=extensions,
             low_sample_threshold=_int("EASYHUB_LOW_SAMPLE_THRESHOLD", 5),
+            audience_inheritance_policy=os.environ.get(
+                "EASYHUB_AUDIENCE_INHERITANCE_POLICY", "strict"
+            ).strip().lower() or "strict",
             score_rule_version=os.environ.get("EASYHUB_SCORE_RULE_VERSION", "v1"),
             file_check_level=os.environ.get("EASYHUB_FILE_CHECK_LEVEL", "BASIC").strip().upper() or "BASIC",
             file_check_policy_revision=_int("EASYHUB_FILE_CHECK_POLICY_REVISION", 1),
@@ -174,6 +188,9 @@ class Settings:
             log_requests=_bool("EASYHUB_LOG_REQUESTS", production),
             allow_sqlite_production=_bool("EASYHUB_ALLOW_SQLITE_PRODUCTION", False),
             cache_ttl_seconds=_int("EASYHUB_CACHE_TTL_SECONDS", 15),
+            statistics_cache_ttl_seconds=_int(
+                "EASYHUB_STATISTICS_CACHE_TTL_SECONDS", 300
+            ),
             cache_max_entries=_int("EASYHUB_CACHE_MAX_ENTRIES", 500),
             cache_namespace=os.getenv("EASYHUB_CACHE_NAMESPACE", "easyhub"),
             redis_url=os.getenv("EASYHUB_REDIS_URL") or None,

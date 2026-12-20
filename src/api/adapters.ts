@@ -319,6 +319,10 @@ export function applyReviews(
     my_review?: ApiReview | null
     my_review_state?: string
     my_review_etag?: string | null
+    my_review_any_version?: ApiReview | null
+    my_review_tool_state?: string
+    my_review_tool_etag?: string | null
+    my_review_tool_version_id?: string | null
   },
   myUid?: number,
 ): Entry {
@@ -328,7 +332,29 @@ export function applyReviews(
     if (entry.api) entry.api.reviewCount = summary.total
   }
   if (summary && summary.rating_avg !== undefined) entry.base.rating = summary.rating_avg ?? 0
-  if (summary && Object.prototype.hasOwnProperty.call(summary, 'my_review_etag')) {
+  const hasToolReviewFields = Boolean(
+    summary
+    && (
+      Object.prototype.hasOwnProperty.call(summary, 'my_review_tool_etag')
+      || Object.prototype.hasOwnProperty.call(summary, 'my_review_tool_state')
+      || Object.prototype.hasOwnProperty.call(summary, 'my_review_any_version')
+    ),
+  )
+  if (summary && hasToolReviewFields) {
+    const anyVersion = summary.my_review_any_version
+    entry.api = {
+      ...(entry.api || {}),
+      myReviewEtag: (
+        Object.prototype.hasOwnProperty.call(summary, 'my_review_tool_etag')
+          ? summary.my_review_tool_etag
+          : summary.my_review_etag
+      ) ?? anyVersion?.etag ?? undefined,
+      myReviewState: (
+        summary.my_review_tool_state
+        || (anyVersion ? 'ACTIVE' : 'NONE')
+      ),
+    }
+  } else if (summary && Object.prototype.hasOwnProperty.call(summary, 'my_review_etag')) {
     entry.api = {
       ...(entry.api || {}),
       myReviewEtag: summary.my_review_etag ?? undefined,

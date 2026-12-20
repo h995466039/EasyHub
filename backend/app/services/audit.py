@@ -31,8 +31,8 @@ def record(
             scope_kind = assignment.scope_kind
             scope_id = assignment.scope_id
         else:
-            scope_kind = "ROOT"
-            scope_id = None
+            scope_kind = "SELF"
+            scope_id = actor.id
     row = Audit(
         org_id=org_id or actor.org_id,
         actor_id=actor.id,

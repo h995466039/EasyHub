@@ -113,6 +113,54 @@ def period_bounds(
     return end - timedelta(days=default_days), end
 
 
+def report_period_bounds(
+    period_mode: str | None,
+    from_value: str | None,
+    to_value: str | None,
+    tz: str,
+    *,
+    default_days: int = 7,
+    max_days: int = 366,
+    moment: datetime | None = None,
+) -> tuple[datetime, datetime]:
+    """Resolve explicit or named natural report periods in the organization tz."""
+    mode = (period_mode or "period").strip().lower()
+    if mode == "custom" and (not from_value or not to_value):
+        raise ValueError("custom period requires both from and to")
+    if from_value is not None or to_value is not None or mode == "period":
+        return period_bounds(
+            from_value,
+            to_value,
+            tz,
+            default_days=default_days,
+            max_days=max_days,
+        )
+    today = local(moment or now_utc(), tz).date()
+    if mode == "natural_week":
+        start_day = today - timedelta(days=today.weekday())
+        end_day = start_day + timedelta(days=7)
+    elif mode == "natural_month":
+        start_day = today.replace(day=1)
+        if start_day.month == 12:
+            end_day = date(start_day.year + 1, 1, 1)
+        else:
+            end_day = date(start_day.year, start_day.month + 1, 1)
+    elif mode == "natural_quarter":
+        quarter_month = ((today.month - 1) // 3) * 3 + 1
+        start_day = date(today.year, quarter_month, 1)
+        next_month = quarter_month + 3
+        if next_month > 12:
+            end_day = date(today.year + 1, next_month - 12, 1)
+        else:
+            end_day = date(today.year, next_month, 1)
+    elif mode == "natural_year":
+        start_day = date(today.year, 1, 1)
+        end_day = date(today.year + 1, 1, 1)
+    else:
+        raise ValueError("unsupported period_mode")
+    return day_start(start_day, tz), day_start(end_day, tz)
+
+
 def previous_period(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     span = end - start
     return start - span, start

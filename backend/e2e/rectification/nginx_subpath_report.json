@@ -1,0 +1,336 @@
+{
+  "generated_at": "2026-12-20T17:17:17.226360+00:00",
+  "verification": "RA-AC-34 actual Nginx subpath verification",
+  "status": "PASS",
+  "failures": [],
+  "environment": {
+    "platform": "win32",
+    "docker_engine": "WSL2 Ubuntu /var/run/docker.sock",
+    "docker_cli": "wsl.exe -e docker",
+    "nginx_image": "nginx:1.27-alpine",
+    "frontend_dist": "dist-deploy",
+    "backend_port": 8033,
+    "nginx_port": 8041,
+    "mysql_endpoint": "127.0.0.1:13306",
+    "redis_endpoint": "127.0.0.1:16379/15",
+    "mysql_container": "easyhub-verify-mysql-20261220",
+    "redis_container": "easyhub-verify-redis-20261220"
+  },
+  "connectivity_path": [
+    "Playwright Chromium (Windows) -> http://127.0.0.1:8041",
+    "Temporary nginx container uses --network host and listens on 8041",
+    "nginx proxy_pass -> http://127.0.0.1:8033/api/ in the shared WSL network namespace",
+    "WSL2 mirrored localhost -> Windows uvicorn 127.0.0.1:8033"
+  ],
+  "database_bootstrap": {
+    "database": "easyhub_nginx_verify",
+    "drop_create": true,
+    "redis_namespace_keys_cleared_before": 0,
+    "alembic_upgrade_exit_code": 0,
+    "alembic_upgrade_output": "INFO  [alembic.runtime.migration] Context impl MySQLImpl.\nINFO  [alembic.runtime.migration] Will assume non-transactional DDL.\nINFO  [alembic.runtime.migration] Running upgrade  -> 5b7fbb36c95c, initial schema\nINFO  [alembic.runtime.migration] Running upgrade 5b7fbb36c95c -> f0d4867e2fd6, applications grants and request logs\nINFO  [alembic.runtime.migration] Running upgrade f0d4867e2fd6 -> c3d9a1f2b8e4, person username and password credentials\nINFO  [alembic.runtime.migration] Running upgrade c3d9a1f2b8e4 -> a7c2d9e4f1b0, role management names, version snapshots and honest check metadata\nINFO  [alembic.runtime.migration] Running upgrade a7c2d9e4f1b0 -> 9e7a4c1d2f30, application approval workflow and event-time organization paths.\nINFO  [alembic.runtime.migration] Running upgrade 9e7a4c1d2f30 -> 3f6c2a9d8b14, covering index for scoped usage-fact statistics.\nINFO  [alembic.runtime.migration] Running upgrade 3f6c2a9d8b14 -> b8e4f1c2a7d9, multi-valued event-time path indexes for scope aggregation.",
+    "alembic_revision": "b8e4f1c2a7d9",
+    "table_count": 32,
+    "seed_on_start": true,
+    "seeded_rows": {
+      "organizations": 1,
+      "persons": 21,
+      "tools": 10,
+      "tool_versions": 11
+    }
+  },
+  "backend": {
+    "url": "http://127.0.0.1:8033",
+    "bind": "127.0.0.1",
+    "database_url": "mysql+pymysql://root:***@127.0.0.1:13306/easyhub_nginx_verify?charset=utf8mb4",
+    "redis_url": "redis://127.0.0.1:16379/15",
+    "cache_namespace": "easyhub_nginx_subpath",
+    "direct_ready": {
+      "status": "ready",
+      "service": "easyhub-api",
+      "version": "1.0.0",
+      "database": "ok",
+      "cache": "redis"
+    },
+    "startup_count": 1
+  },
+  "nginx": {
+    "container_id": "3964010de43848fee762dfe75ecf6d11f5e6867c70007abd2e53a9764836f4f6",
+    "container_name": "easyhub-nginx-subpath-verify-35312",
+    "image_ref": "nginx:1.27-alpine",
+    "image_id": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+    "binary_version": "nginx version: nginx/1.27.5",
+    "network_mode": "host",
+    "mounts": [
+      {
+        "type": "bind",
+        "source": "/mnt/f/Temp/easyhub-nginx-subpath-tvj4a8pf/nginx.conf",
+        "destination": "/etc/nginx/nginx.conf",
+        "read_only": true
+      },
+      {
+        "type": "bind",
+        "source": "/mnt/f/Project/EasyHub/dist-deploy",
+        "destination": "/opt/easyhub/frontend",
+        "read_only": true
+      }
+    ],
+    "source_conf": {
+      "path": "backend/deploy/nginx-easyhub-subpath.conf",
+      "sha256": "e02f64f7ee47a2779239e29fecfea2d74a7df7b037f297c1b7814fa6944a79e0",
+      "copied_location_rules": true,
+      "only_rule_rewrite": {
+        "from": "proxy_pass http://127.0.0.1:8000/api/;",
+        "to": "proxy_pass http://127.0.0.1:8033/api/;",
+        "reason": "verify backend is isolated on port 8033"
+      }
+    },
+    "generated_config_sha256": "39da680b621c16741aa322c8a1584ad9ac235900561dfb6e8d40425abfe036df",
+    "logs_before_browser": {
+      "error_lines": []
+    },
+    "access_log": {
+      "request_count": 93,
+      "unique_paths": [
+        "/easyhub",
+        "/easyhub/",
+        "/easyhub/api/v1/auth/login",
+        "/easyhub/api/v1/auth/logout",
+        "/easyhub/api/v1/dashboards/personal?period_mode=period&from=2026-12-15&to=2026-12-22",
+        "/easyhub/api/v1/departments/options",
+        "/easyhub/api/v1/domains",
+        "/easyhub/api/v1/downloads/dl_8f9bb1ef89fe/content",
+        "/easyhub/api/v1/me",
+        "/easyhub/api/v1/me/drafts?limit=100",
+        "/easyhub/api/v1/me/favorites?limit=100",
+        "/easyhub/api/v1/me/notifications?limit=100",
+        "/easyhub/api/v1/me/reviews?limit=100",
+        "/easyhub/api/v1/me/tools?relation=creator&limit=100",
+        "/easyhub/api/v1/me/tools?relation=maintainer&limit=100",
+        "/easyhub/api/v1/me/views",
+        "/easyhub/api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5",
+        "/easyhub/api/v1/ready",
+        "/easyhub/api/v1/tools/t_sheet",
+        "/easyhub/api/v1/tools/t_sheet/downloads",
+        "/easyhub/api/v1/tools/t_sheet/reviews?limit=20",
+        "/easyhub/api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12",
+        "/easyhub/api/v1/tools/t_sheet/versions",
+        "/easyhub/api/v1/tools?limit=100",
+        "/easyhub/api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20",
+        "/easyhub/api/v1/tools?sort=score&include_facets=true&limit=20",
+        "/easyhub/nonexistent/hash/deep-link"
+      ],
+      "non_subpath_requests": [],
+      "status_counts": {
+        "200": 88,
+        "201": 1,
+        "204": 1,
+        "301": 1,
+        "499": 1,
+        "502": 1
+      },
+      "upstream_refused_count": 1,
+      "upstream_refused_sample": [
+        "2026/12/20 17:17:09 [error] 7#7: *79 connect() failed (111: Connection refused) while connecting to upstream, client: 127.0.0.1, server: _, request: \"GET /easyhub/api/v1/ready HTTP/1.1\", upstream: \"http://127.0.0.1:8033/api/v1/ready\", host: \"127.0.0.1:8041\""
+      ]
+    },
+    "upstream_error_sample": [
+      "2026/12/20 17:17:09 [error] 7#7: *79 connect() failed (111: Connection refused) while connecting to upstream, client: 127.0.0.1, server: _, request: \"GET /easyhub/api/v1/ready HTTP/1.1\", upstream: \"http://127.0.0.1:8033/api/v1/ready\", host: \"127.0.0.1:8041\""
+    ]
+  },
+  "http_checks": {
+    "redirect": {
+      "request": "GET /easyhub",
+      "status": 301,
+      "location": "http://127.0.0.1:8041/easyhub/"
+    },
+    "frontend": {
+      "request": "GET /easyhub/",
+      "status": 200,
+      "bytes": 7277624,
+      "sha256": "37772ff0b7638faa1f25e6e3e95be2e822cc7e3d2e50fdfcd8edbcb78a46c6f5",
+      "matches_dist_index": true,
+      "cache_control": "no-store"
+    },
+    "spa_fallback": {
+      "request": "GET /easyhub/nonexistent/hash/deep-link",
+      "status": 200,
+      "matches_dist_index": true
+    },
+    "ready": {
+      "request": "GET /easyhub/api/v1/ready",
+      "status": 200,
+      "payload": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "redis"
+      }
+    }
+  },
+  "browser": {
+    "browser_version": "159.0.8154.108",
+    "viewport": "1440x1000",
+    "url": "http://127.0.0.1:8041/easyhub/",
+    "build": {
+      "label": "构建：deploy · v0.1.0 · a2149df · 2026-12-20 17:11",
+      "mode": "deploy",
+      "version": "0.1.0",
+      "commit": "a2149df",
+      "built_at": "2026-12-20 17:11"
+    },
+    "login": {
+      "username": "zhouhe",
+      "response_status": 200,
+      "session": {
+        "name": "easyhub_session",
+        "domain": "127.0.0.1",
+        "path": "/",
+        "httpOnly": true,
+        "secure": false,
+        "sameSite": "Lax",
+        "has_value": true
+      }
+    },
+    "search": {
+      "term": "表格合并助手",
+      "response_status": 200,
+      "matched_ids": [
+        "t_sheet"
+      ],
+      "ui_card_visible": true
+    },
+    "detail": {
+      "tool_id": "t_sheet",
+      "name": "表格合并助手",
+      "response_status": 200,
+      "hash": "#tool/t_sheet"
+    },
+    "download": {
+      "filename": "表格合并助手.zip",
+      "size_bytes": 144,
+      "sha256": "d5e9fa4fc791c0af922813c937bde27958943cdd635271e92d170843450b2f3e",
+      "archive_member": "README.md",
+      "member_text": "表格合并助手 1.0.0\n",
+      "content_request_path": "/easyhub/api/v1/downloads/dl_8f9bb1ef89fe/content",
+      "browser_blob_scheme": "blob"
+    },
+    "hash_deep_link": {
+      "navigated_url": "http://127.0.0.1:8041/easyhub/#tool/t_sheet",
+      "navigated_heading": "表格合并助手",
+      "reloaded_url": "http://127.0.0.1:8041/easyhub/#tool/t_sheet",
+      "reloaded_heading": "表格合并助手",
+      "post_recovery_heading": "表格合并助手"
+    },
+    "network": {
+      "http_request_count": 84,
+      "unique_paths": [
+        "/easyhub/",
+        "/easyhub/api/v1/auth/login",
+        "/easyhub/api/v1/auth/logout",
+        "/easyhub/api/v1/dashboards/personal",
+        "/easyhub/api/v1/departments/options",
+        "/easyhub/api/v1/domains",
+        "/easyhub/api/v1/downloads/dl_8f9bb1ef89fe/content",
+        "/easyhub/api/v1/me",
+        "/easyhub/api/v1/me/drafts",
+        "/easyhub/api/v1/me/favorites",
+        "/easyhub/api/v1/me/notifications",
+        "/easyhub/api/v1/me/reviews",
+        "/easyhub/api/v1/me/tools",
+        "/easyhub/api/v1/me/views",
+        "/easyhub/api/v1/rankings",
+        "/easyhub/api/v1/tools",
+        "/easyhub/api/v1/tools/t_sheet",
+        "/easyhub/api/v1/tools/t_sheet/downloads",
+        "/easyhub/api/v1/tools/t_sheet/reviews",
+        "/easyhub/api/v1/tools/t_sheet/versions"
+      ],
+      "api_request_count": 81,
+      "api_paths": [
+        "/easyhub/api/v1/auth/login",
+        "/easyhub/api/v1/auth/logout",
+        "/easyhub/api/v1/dashboards/personal",
+        "/easyhub/api/v1/departments/options",
+        "/easyhub/api/v1/domains",
+        "/easyhub/api/v1/downloads/dl_8f9bb1ef89fe/content",
+        "/easyhub/api/v1/me",
+        "/easyhub/api/v1/me/drafts",
+        "/easyhub/api/v1/me/favorites",
+        "/easyhub/api/v1/me/notifications",
+        "/easyhub/api/v1/me/reviews",
+        "/easyhub/api/v1/me/tools",
+        "/easyhub/api/v1/me/views",
+        "/easyhub/api/v1/rankings",
+        "/easyhub/api/v1/tools",
+        "/easyhub/api/v1/tools/t_sheet",
+        "/easyhub/api/v1/tools/t_sheet/downloads",
+        "/easyhub/api/v1/tools/t_sheet/reviews",
+        "/easyhub/api/v1/tools/t_sheet/versions"
+      ],
+      "unexpected_hosts": [],
+      "non_subpath_requests": [],
+      "root_api_requests": [],
+      "wrong_api_prefixes": [],
+      "error_responses": []
+    },
+    "auth_bootstrap": {
+      "clean_bootstrap_login_status": 200,
+      "clean_bootstrap_session": {
+        "name": "easyhub_session",
+        "domain": "127.0.0.1",
+        "path": "/",
+        "httpOnly": true,
+        "secure": false,
+        "sameSite": "Lax",
+        "has_value": true
+      },
+      "clean_bootstrap_authenticated_ui": true,
+      "clean_bootstrap_logout": {
+        "method": "POST",
+        "path": "/easyhub/api/v1/auth/logout",
+        "status": 204,
+        "login_form_visible_after_logout": true,
+        "cookie_rotated_after_ui_login": true
+      },
+      "unexpected_error_response_count": 0,
+      "unexpected_console_error_count": 0,
+      "unexpected_page_error_count": 0
+    },
+    "console_errors": [],
+    "page_errors": [],
+    "screenshot": {
+      "path": "backend/e2e/rectification/nginx_subpath_main.png",
+      "size_bytes": 273360,
+      "sha256": "0082844d8c638b60d7dd8cd46a69295abd00269fadfab233a00088f76e2919e2"
+    },
+    "outage_recovery": {
+      "backend_down_path": "/easyhub/api/v1/ready",
+      "backend_down_status": 502,
+      "backend_down_reason": "Bad Gateway",
+      "backend_down_body_excerpt": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n",
+      "static_status_during_outage": 200,
+      "recovered_status": 200,
+      "recovered_ready": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "redis"
+      },
+      "browser_reloaded_after_recovery": true
+    }
+  },
+  "backend_log_excerpt": "ET /api/v1/me/tools?relation=maintainer&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/favorites?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/tools?relation=creator&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/notifications?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/drafts?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/domains HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/departments/options HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/versions HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"POST /api/v1/tools/t_sheet/downloads HTTP/1.1\" 201 Created\nINFO:     None:0 - \"GET /api/v1/downloads/dl_8f9bb1ef89fe/content HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/views HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/notifications?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/reviews?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/tools?relation=maintainer&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/tools?relation=creator&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/drafts?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/favorites?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/domains HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/departments/options HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/versions HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5 HTTP/1.1\" 200 OK\nINFO:     Started server process [35688]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:8033 (Press CTRL+C to quit)\nINFO:     127.0.0.1:58538 - \"GET /api/v1/ready HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/ready HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/views HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/notifications?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/drafts?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/reviews?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/domains HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/tools?relation=creator&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/favorites?limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/me/tools?relation=maintainer&limit=100 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/departments/options HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/versions HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5 HTTP/1.1\" 200 OK\nINFO:     None:0 - \"GET /api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 OK\n",
+  "nginx_log_excerpt": "59.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:07 +0000] \"GET /easyhub/api/v1/tools/t_sheet/versions HTTP/1.1\" 200 2398 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:07 +0000] \"GET /easyhub/api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 947 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:07 +0000] \"GET /easyhub/api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 949 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:07 +0000] \"GET /easyhub/api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 1732 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:07 +0000] \"GET /easyhub/api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5 HTTP/1.1\" 200 1442 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n2026/12/20 17:17:09 [error] 7#7: *79 connect() failed (111: Connection refused) while connecting to upstream, client: 127.0.0.1, server: _, request: \"GET /easyhub/api/v1/ready HTTP/1.1\", upstream: \"http://127.0.0.1:8033/api/v1/ready\", host: \"127.0.0.1:8041\"\n2026/12/20 17:17:09 [info] 7#7: *79 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:09 [info] 7#7: *81 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:11 [info] 7#7: *82 client 127.0.0.1 closed keepalive connection\n127.0.0.1 - - [20/Dec/2026:17:17:09 +0000] \"GET /easyhub/api/v1/ready HTTP/1.1\" 502 157 \"-\" \"-\"\n127.0.0.1 - - [20/Dec/2026:17:17:09 +0000] \"GET /easyhub/ HTTP/1.1\" 200 7277624 \"-\" \"-\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/ready HTTP/1.1\" 200 92 \"-\" \"-\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/ HTTP/1.1\" 200 7277624 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me HTTP/1.1\" 200 1872 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me HTTP/1.1\" 200 1872 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/views HTTP/1.1\" 200 2144 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools?limit=100 HTTP/1.1\" 200 5676 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/notifications?limit=100 HTTP/1.1\" 200 58 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/drafts?limit=100 HTTP/1.1\" 200 41 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/reviews?limit=100 HTTP/1.1\" 200 1181 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/domains HTTP/1.1\" 200 910 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/tools?relation=creator&limit=100 HTTP/1.1\" 200 1540 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/favorites?limit=100 HTTP/1.1\" 200 1616 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/me/tools?relation=maintainer&limit=100 HTTP/1.1\" 200 1540 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/departments/options HTTP/1.1\" 200 433 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools/t_sheet HTTP/1.1\" 200 3849 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools/t_sheet HTTP/1.1\" 200 3849 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools/t_sheet/versions HTTP/1.1\" 200 2398 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools?q=%E8%A1%A8%E6%A0%BC%E5%90%88%E5%B9%B6%E5%8A%A9%E6%89%8B&sort=score&include_facets=true&limit=20 HTTP/1.1\" 200 1732 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools/t_sheet/reviews?limit=20 HTTP/1.1\" 200 947 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/rankings?entity=person&metric=contribution&period_mode=current&limit=5 HTTP/1.1\" 200 1442 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n127.0.0.1 - - [20/Dec/2026:17:17:11 +0000] \"GET /easyhub/api/v1/tools/t_sheet/reviews?limit=20&version_id=v_12 HTTP/1.1\" 200 949 \"http://127.0.0.1:8041/easyhub/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\"\n2026/12/20 17:17:12 [info] 7#7: *16 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:12 [info] 7#7: *17 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:12 [info] 7#7: *9 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:12 [info] 7#7: *67 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:12 [info] 7#7: *14 client 127.0.0.1 closed keepalive connection\n2026/12/20 17:17:12 [info] 7#7: *65 client 127.0.0.1 closed keepalive connection\n",
+  "cleanup": {
+    "backend_stopped": true,
+    "nginx_container_removed": true,
+    "database_dropped": true,
+    "redis_namespace_keys_removed": 12,
+    "runtime_dir_removed": true,
+    "port_8033_open": false,
+    "port_8041_open": false,
+    "ok": true
+  }
+}

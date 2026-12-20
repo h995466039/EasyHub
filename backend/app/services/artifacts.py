@@ -15,8 +15,21 @@ CODE_LABELS = {
 }
 
 
+def required_check_level(settings: Settings | None) -> str:
+    """Return the minimum artifact check level for the active environment."""
+    configured = (
+        settings.file_check_level if settings else "BASIC"
+    ).strip().upper()
+    if settings is not None and settings.production:
+        # Defence in depth for callers that construct Settings without validate().
+        return "CONTENT"
+    if configured not in {"BASIC", "CONTENT"}:
+        return "CONTENT"
+    return configured
+
+
 def check_summary(artifact: Artifact | None, settings: Settings | None = None) -> dict:
-    level = settings.file_check_level if settings else "BASIC"
+    level = required_check_level(settings)
     revision = settings.file_check_policy_revision if settings else 1
     if artifact is None:
         return {
@@ -58,8 +71,10 @@ def artifact_ready(artifact: Artifact | None, settings: Settings | None = None) 
     """Whether the current policy accepts this artifact for listing/download."""
     if artifact is None or artifact.check_state != "PASSED":
         return False
-    required = settings.file_check_level if settings else "BASIC"
+    required = required_check_level(settings)
     level = artifact.check_level or "BASIC"
     if required == "CONTENT":
-        return level == "CONTENT"
+        if level != "CONTENT":
+            return False
+        return settings is None or artifact.policy_revision == settings.file_check_policy_revision
     return level in {"BASIC", "CONTENT"}

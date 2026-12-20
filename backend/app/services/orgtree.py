@@ -47,7 +47,12 @@ def subtree_ids(departments: list[Department], root_id: str, include_self: bool 
 
 
 def ancestor_ids(departments: list[Department], dept_id: str, include_self: bool = True) -> list[str]:
-    rows = index(departments)
+    return _ancestor_ids(index(departments), dept_id, include_self)
+
+
+def _ancestor_ids(
+    rows: dict[str, Department], dept_id: str, include_self: bool = True
+) -> list[str]:
     chain: list[str] = []
     current = rows.get(dept_id)
     if include_self and current is not None:
@@ -66,13 +71,13 @@ def lca(departments: list[Department], ids: set[str]) -> str | None:
     """Lowest common ancestor of the given department IDs."""
     if not ids:
         return None
-    chains = [ancestor_ids(departments, dept_id, include_self=True) for dept_id in ids]
+    rows = index(departments)
+    chains = [_ancestor_ids(rows, dept_id, include_self=True) for dept_id in ids]
     if not chains:
         return None
     common = set(chains[0])
     for chain in chains[1:]:
         common &= set(chain)
-    rows = index(departments)
     for dept_id in chains[0]:
         if dept_id in common:
             return dept_id
@@ -93,4 +98,4 @@ def depth(departments: list[Department], dept_id: str) -> int:
 
 def path_labels(departments: list[Department], dept_id: str) -> list[str]:
     rows = index(departments)
-    return [rows[dept_id].name for dept_id in reversed(ancestor_ids(departments, dept_id))]
+    return [rows[dept_id].name for dept_id in reversed(_ancestor_ids(rows, dept_id))]

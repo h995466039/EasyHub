@@ -1,44 +1,250 @@
 {
-  "generated_at": "2026-12-20T01:32:32.052560+00:00",
-  "viewport": "1440x1000 desktop",
+  "generated_at": "2026-12-20T17:15:58.031056+00:00",
+  "runtime": {
+    "browser": "Chromium 159.0.8154.108",
+    "frontend_url": "http://127.0.0.1:5173",
+    "api_base": "/api/v1",
+    "frontend_build": {
+      "label": "api-dev · v0.1.0 · a2149df · 2026-12-20 17:14",
+      "mode": "api-dev",
+      "version": "0.1.0",
+      "commit": "a2149df",
+      "built_at": "2026-12-20 17:14"
+    },
+    "backend": {
+      "backend_health": {
+        "status": "ok",
+        "service": "easyhub-api",
+        "version": "1.0.0"
+      },
+      "api_base": "/api/v1",
+      "ready": {
+        "status": "ready",
+        "service": "easyhub-api",
+        "version": "1.0.0",
+        "database": "ok",
+        "cache": "memory"
+      },
+      "openapi_version": "3.1.0"
+    }
+  },
+  "viewports": [
+    "320x568",
+    "390x844",
+    "1024x768",
+    "1440x1000"
+  ],
+  "themes": [
+    "light",
+    "night"
+  ],
+  "reduced_motion": [
+    false,
+    true
+  ],
+  "environments": [
+    {
+      "viewport": "1440x1000",
+      "theme": "light",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "1024x768",
+      "theme": "light",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "390x844",
+      "theme": "light",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "390x844",
+      "theme": "night",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "390x844",
+      "theme": "night",
+      "reduced_motion": true
+    },
+    {
+      "viewport": "390x844",
+      "theme": "light",
+      "reduced_motion": true
+    },
+    {
+      "viewport": "320x568",
+      "theme": "light",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "320x568",
+      "theme": "night",
+      "reduced_motion": false
+    },
+    {
+      "viewport": "320x568",
+      "theme": "night",
+      "reduced_motion": true
+    },
+    {
+      "viewport": "320x568",
+      "theme": "light",
+      "reduced_motion": true
+    }
+  ],
+  "environment_coverage": {
+    "required": {
+      "viewports": [
+        "1440x1000",
+        "1024x768",
+        "390x844",
+        "320x568"
+      ],
+      "themes": [
+        "light",
+        "night"
+      ],
+      "reduced_motion": [
+        false,
+        true
+      ]
+    },
+    "covered": {
+      "viewports": [
+        "320x568",
+        "390x844",
+        "1024x768",
+        "1440x1000"
+      ],
+      "themes": [
+        "light",
+        "night"
+      ],
+      "reduced_motion": [
+        false,
+        true
+      ]
+    },
+    "missing": {
+      "viewports": [],
+      "themes": [],
+      "reduced_motion": []
+    },
+    "complete": true
+  },
   "summary": {
-    "cases": 12,
-    "passed": 12,
-    "failed": 0
+    "cases": 15,
+    "passed": 15,
+    "failed": 0,
+    "environment_complete": true
   },
   "console_errors": [],
   "page_errors": [],
+  "scope_notes": [
+    "This run covers the API development build at the root path. Deployment-subpath proxying and the offline/demo build require their own release check."
+  ],
   "cases": [
     {
       "name": "身份、视角切换与深链路由",
       "status": "PASS",
-      "steps": [],
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
+      "steps": [
+        "API 根路径健康、就绪、OpenAPI 与统一 404 契约可核对"
+      ],
       "error": null,
-      "duration_ms": 4541
+      "duration_ms": 3332
+    },
+    {
+      "name": "驾驶舱侧栏、集市可见筛选、榜单左侧导航与个人角色展示",
+      "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
+      "steps": [
+        "驾驶舱页面左侧提供独立视角导航，替代顶栏下拉切换",
+        "集市筛选改为可见的团队/领域下拉，移除难理解的图标弹层",
+        "排行榜改为左侧榜单类型导航，指标/周期/领域集中在右侧筛选条"
+      ],
+      "error": null,
+      "duration_ms": 2185
     },
     {
       "name": "驾驶舱口径卡、平台未接入与待核查事件",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
-        "驾驶舱指标卡可打开口径卡，展示定义/来源/去重/样本/时点",
+        "趋势图与同源数据表逐项对账，日期、值、上期、单位与统计期一致，零值不绘制柱体",
+        "指标卡支持 Enter/Space 打开与 Escape 关闭，焦点限制在弹层内并归还触发卡",
         "平台驾驶舱无假健康值；待核查事件可接受并移出队列"
       ],
       "error": null,
-      "duration_ms": 1778
+      "duration_ms": 1637
+    },
+    {
+      "name": "个人工作台、本人流水与驾驶舱下钻",
+      "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
+      "steps": [
+        "个人工作台最近工具可重新打开，收藏可直达详情",
+        "收藏与已发评价指标可下钻到对应个人记录",
+        "个人积分下钻显示全页净和与分项，规则说明取 score-rules 接口，关闭后焦点返回指标卡",
+        "个人草稿恢复至服务端保存步骤；创作者可分别查看本工具与全部本人流水",
+        "空账号个人工作台展示空态和找工具入口，无整页横向溢出"
+      ],
+      "error": null,
+      "duration_ms": 4298
     },
     {
       "name": "集市服务端检索/侧榜稳定/下载计数刷新",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "集市侧榜来自服务端同一账本，打开工具详情不改变名次与分值",
         "下载后详情计数从 3 次/2 人刷新为 4 次/3 人，检查说明为基础格式检查"
       ],
       "error": null,
-      "duration_ms": 4232
+      "duration_ms": 4278
     },
     {
       "name": "发布服务端确认单、独立审核与上架",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "发布第 3 步先获取服务端确认单，展示归属/覆盖/审批范围/检查摘要",
         "修改共享范围后旧确认单失效，重新生成的服务端确认单包含新指定部门",
@@ -46,30 +252,51 @@
         "独立审核人通过后工具进入获准范围集市"
       ],
       "error": null,
-      "duration_ms": 5702
+      "duration_ms": 4353
     },
     {
       "name": "残缺草稿服务端保存与回显",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "残缺草稿可保存到服务端，重新打开后字段完整回显"
       ],
       "error": null,
-      "duration_ms": 1762
+      "duration_ms": 1737
     },
     {
       "name": "归属移交发起、双方确认与审批",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
-        "维护人可在详情发起归属移交并生成双方确认单",
+        "组织级工具可由组织部长预览并发起跨部门移交，生成双方确认单",
         "交出、接收、独立审批三方流程闭环；未审核前保持原归属"
       ],
       "error": null,
-      "duration_ms": 8097
+      "duration_ms": 7758
     },
     {
       "name": "组织管理角色复制、任职授权与调岗交接",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "组织管理包含部门与成员、角色目录、任职授权三个桌面页签",
         "可复制角色；副本不含成员与历史",
@@ -77,11 +304,18 @@
         "调岗先展示交接项与逐项决定，确认后新主属生效"
       ],
       "error": null,
-      "duration_ms": 2127
+      "duration_ms": 2520
     },
     {
       "name": "部门改名/移动预览/停用与角色策略编辑/停用",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "新增部门后可改名、预览移动影响并确认移动；空部门移动预览显示 0 影响",
         "空部门停用成功并从活动部门树移除",
@@ -89,49 +323,135 @@
         "无有效任职的复制角色可停用并保留历史名称"
       ],
       "error": null,
-      "duration_ms": 1626
+      "duration_ms": 2011
     },
     {
       "name": "创作者版本筛选与平台待核查拒绝",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "创作者驾驶舱按版本筛选会请求服务端 version_id 并刷新指标",
         "平台驾驶舱待核查事件可填写原因拒绝并移出队列"
       ],
       "error": null,
-      "duration_ms": 3014
+      "duration_ms": 2783
     },
     {
       "name": "待分派审批深链与模块失败重试",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "无合格审核人时审批进入待分派队列，深链自动切换页签并只读展示原因",
         "通知模块失败不阻断登录，弹层内重试可恢复列表与未读状态",
         "我的空间模块失败显示失败与重试，不伪装为空列表",
-        "审核中心与排行榜在 503 下显示错误与重试，不显示空态"
+        "审核中心与排行榜在 503 下显示错误与重试，不显示空态",
+        "集市续页 503 时保留已有行并原位重试，重试只追加一次且不重复结果"
       ],
       "error": null,
-      "duration_ms": 6934
+      "duration_ms": 7621
     },
     {
       "name": "统计/应用/审计面板与消息直达",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1440x1000",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
-        "应用登记、暂停/恢复、授权新建/撤销与密钥轮换均携带 ETag 成功",
         "统计、应用管理、审计面板均可由桌面入口打开",
+        "应用负责人登记应用为待批准并提交授权申请；申请由独立审批人受理且不产生密钥",
+        "独立审批人退回授权申请，负责人修订后重新提交",
+        "独立平台审批人批准授权后应用生效，审批人不接触接入凭据",
+        "负责人一次性领取密钥、暂停/恢复、撤销授权并撤销应用",
         "消息通知直达目标工具详情；已读同步独立于业务打开"
       ],
       "error": null,
-      "duration_ms": 4113
+      "duration_ms": 12098
     },
     {
       "name": "1024 桌面视口无整页横向溢出",
       "status": "PASS",
+      "environments": [
+        {
+          "viewport": "1024x768",
+          "theme": "light",
+          "reduced_motion": false
+        }
+      ],
       "steps": [
         "1024 桌面视口下驾驶舱、集市、排行榜、空间、审核、系统管理与应用面板不产生整页横向溢出"
       ],
       "error": null,
-      "duration_ms": 3098
+      "duration_ms": 3282
+    },
+    {
+      "name": "390/320 双主题、减少动效、长名称与返回焦点矩阵",
+      "status": "PASS",
+      "environments": [
+        {
+          "viewport": "390x844",
+          "theme": "light",
+          "reduced_motion": false
+        },
+        {
+          "viewport": "390x844",
+          "theme": "night",
+          "reduced_motion": false
+        },
+        {
+          "viewport": "390x844",
+          "theme": "night",
+          "reduced_motion": true
+        },
+        {
+          "viewport": "390x844",
+          "theme": "light",
+          "reduced_motion": true
+        },
+        {
+          "viewport": "320x568",
+          "theme": "light",
+          "reduced_motion": false
+        },
+        {
+          "viewport": "320x568",
+          "theme": "night",
+          "reduced_motion": false
+        },
+        {
+          "viewport": "320x568",
+          "theme": "night",
+          "reduced_motion": true
+        },
+        {
+          "viewport": "320x568",
+          "theme": "light",
+          "reduced_motion": true
+        }
+      ],
+      "steps": [
+        "390x844 / 亮色 / 普通动效：核心页面无整页溢出，长角色全称可见且宽表独立滚动，主题、视角与筛选可恢复，返回焦点正确",
+        "390x844 / 暗色 / 减少动效：核心页面无整页溢出，长角色全称可见且宽表独立滚动，主题、视角与筛选可恢复，返回焦点正确",
+        "320x568 / 亮色 / 普通动效：核心页面无整页溢出，长角色全称可见且宽表独立滚动，主题、视角与筛选可恢复，返回焦点正确",
+        "320x568 / 暗色 / 减少动效：核心页面无整页溢出，长角色全称可见且宽表独立滚动，主题、视角与筛选可恢复，返回焦点正确"
+      ],
+      "error": null,
+      "duration_ms": 18180
     }
   ]
 }

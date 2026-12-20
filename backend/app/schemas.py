@@ -134,6 +134,7 @@ class VersionPatch(StrictModel):
     icon_key: str | None = None
     semver: str | None = None
     change_note: str | None = None
+    confirm_inherited_source: bool = False
     step: Literal["basic", "source", "audience"] | None = None
     source: Source | None = None
     manifest: Manifest | None = None
@@ -151,19 +152,64 @@ class VersionRef(StrictModel):
 
 class ApplicationCreate(StrictModel):
     name: str
-    purpose: str = ""
+    purpose: str = Field(min_length=1, max_length=2000)
     department_id: str | None = None
+
+    @field_validator("purpose")
+    @classmethod
+    def _non_blank_purpose(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("purpose must not be blank")
+        return value
+
+
+class ApplicationGrantRequestCreate(StrictModel):
+    scopes: list[str] = Field(default_factory=list)
+    audience: Audience | None = None
+    delegation_mode: Literal["NONE", "USER"] = "NONE"
+    valid_to: str | None = None
+    purpose: str = Field(min_length=1, max_length=2000)
+    request_id: str | None = None
+    supersedes_id: str | None = None
+    renew_grant_id: str | None = None
+
+    @field_validator("purpose")
+    @classmethod
+    def _non_blank_purpose(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("purpose must not be blank")
+        return value
+
+
+class ApplicationGrantDecision(StrictModel):
+    request_id: str
+
+
+class ApplicationGrantReturn(StrictModel):
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _non_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason must not be blank")
+        return value
 
 
 class ApplicationGrantCreate(StrictModel):
     scopes: list[str] = Field(default_factory=list)
     audience: Audience | None = None
     valid_to: str | None = None
+    request_id: str | None = None
 
 
 class ApplicationDownload(StrictModel):
     version_id: str
     person_id: str | None = None
+
+
+class ApplicationDelegationTokenCreate(StrictModel):
+    grant_id: str
 
 
 class DecisionRequest(StrictModel):
@@ -193,6 +239,7 @@ class TransferCreate(StrictModel):
     new_maintainer_id: str
     audience: Audience | None = None
     reason: str = ""
+    preview_id: str | None = None
 
 
 class TransferConfirm(StrictModel):

@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings
 from .database import init_db, make_engine, make_session_factory
-from .deps import get_db
+from .deps import get_db, validate_query_params
 from .errors import ApiError, error_response
 from .limits import BodyLimitMiddleware, RateLimitMiddleware
 from .middleware import (
@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None, *, seed: bool | None = None) ->
         openapi_url="/api/v1/openapi.json",
         docs_url="/docs",
         redoc_url=None,
+        dependencies=[Depends(validate_query_params)],
     )
     app.state.settings = settings
     app.state.engine = engine
@@ -176,6 +177,7 @@ def create_app(settings: Settings | None = None, *, seed: bool | None = None) ->
     ):
         app.include_router(module.router, prefix="/api/v1")
     app.include_router(applications.grants_router, prefix="/api/v1")
+    app.include_router(applications.grant_requests_router, prefix="/api/v1")
     app.include_router(mcp.router)
 
     @app.get("/api/v1/health", tags=["meta"])

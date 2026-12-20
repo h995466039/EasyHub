@@ -10,14 +10,64 @@ cache instead of failing requests.
 from __future__ import annotations
 
 import hashlib
+import functools
+import inspect
 import json
 import logging
+import secrets
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, Callable
 
 logger = logging.getLogger("easyhub.cache")
+
+_FLIGHT_LOCK_TTL_MS = 60000
+_FLIGHT_WAIT_SECONDS = 28.0
+_FLIGHT_POLL_SECONDS = 0.08
+_flight_guard = threading.Lock()
+_local_flights: dict[tuple[int, str], "_LocalFlight"] = {}
+_local = threading.local()
+
+
+class _LocalFlight:
+    def __init__(self, owner: int, epoch: int) -> None:
+        self.owner = owner
+        self.epoch = epoch
+        self.event = threading.Event()
+        self.done = False
+        self.failed = False
+
+
+@dataclass(frozen=True)
+class _FlightToken:
+    epoch: int
+    lock_key: str | None
+    token: str
+    flight_key: tuple[int, str, int]
+    cache: Any
+    flight: _LocalFlight | None = None
+
+
+def _thread_tokens() -> dict[tuple[int, str], "_FlightToken"]:
+    tokens = getattr(_local, "tokens", None)
+    if tokens is None:
+        tokens = {}
+        _local.tokens = tokens
+    return tokens
+
+
+def _flight_key(cache: Any, key: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            key,
+            ensure_ascii=False,
+            default=str,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 class TTLCache:
@@ -73,10 +123,16 @@ class MemoryCache:
             return self._epoch
 
     def get(self, key: Any) -> Any | None:
-        return self._l1.get((self.epoch(), key))
+        return self.get_at_epoch(key, self.epoch())
+
+    def get_at_epoch(self, key: Any, epoch: int) -> Any | None:
+        return self._l1.get((epoch, key))
 
     def set(self, key: Any, value: Any, ttl: float) -> None:
-        self._l1.set((self.epoch(), key), value, ttl)
+        self.set_at_epoch(key, value, ttl, self.epoch())
+
+    def set_at_epoch(self, key: Any, value: Any, ttl: float, epoch: int) -> None:
+        self._l1.set((epoch, key), value, ttl)
 
     def clear(self) -> None:
         self._l1.clear()
@@ -122,8 +178,11 @@ class RedisCache(MemoryCache):
             logger.warning(message)
 
     def _key(self, key: Any) -> str:
+        return self._key_for_epoch(self.epoch(), key)
+
+    def _key_for_epoch(self, epoch: int, key: Any) -> str:
         payload = json.dumps(
-            [self.epoch(), key],
+            [epoch, key],
             ensure_ascii=False,
             default=str,
             sort_keys=True,
@@ -153,7 +212,10 @@ class RedisCache(MemoryCache):
             return super().bump()
 
     def get(self, key: Any) -> Any | None:
-        full = self._key(key)
+        return self.get_at_epoch(key, self.epoch())
+
+    def get_at_epoch(self, key: Any, epoch: int) -> Any | None:
+        full = self._key_for_epoch(epoch, key)
         local = self._l1.get(full)
         if local is not None:
             return local
@@ -169,7 +231,12 @@ class RedisCache(MemoryCache):
             return None
 
     def set(self, key: Any, value: Any, ttl: float) -> None:
-        full = self._key(key)
+        self.set_at_epoch(key, value, ttl, self.epoch())
+
+    def set_at_epoch(self, key: Any, value: Any, ttl: float, epoch: int) -> None:
+        if ttl <= 0:
+            return
+        full = self._key_for_epoch(epoch, key)
         self._l1.set(full, value, min(ttl, 5))
         try:
             self._client.setex(
@@ -192,6 +259,48 @@ class RedisCache(MemoryCache):
             return "redis" if self._client.ping() else "degraded"
         except Exception:  # noqa: BLE001
             return "degraded"
+
+    def _flight_lock_key(self, key: Any) -> str:
+        return self._key(key) + ":flight"
+
+    def try_flight_lock(self, key: Any, token: str) -> bool:
+        return self.try_flight_lock_key(self._flight_lock_key(key), token)
+
+    def try_flight_lock_key(self, lock_key: str, token: str) -> bool:
+        return bool(
+            self._client.set(
+                lock_key,
+                token,
+                nx=True,
+                px=_FLIGHT_LOCK_TTL_MS,
+            )
+        )
+
+    def release_flight_lock(self, key: Any, token: str) -> None:
+        self.release_flight_lock_key(self._flight_lock_key(key), token)
+
+    def release_flight_lock_key(self, lock_key: str, token: str) -> None:
+        from redis.exceptions import WatchError
+
+        with self._client.pipeline() as pipe:
+            while True:
+                try:
+                    pipe.watch(lock_key)
+                    if pipe.get(lock_key) != token:
+                        pipe.unwatch()
+                        return
+                    pipe.multi()
+                    pipe.delete(lock_key)
+                    pipe.execute()
+                    return
+                except WatchError:
+                    continue
+
+    def flight_lock_exists(self, key: Any) -> bool:
+        return self.flight_lock_exists_key(self._flight_lock_key(key))
+
+    def flight_lock_exists_key(self, lock_key: str) -> bool:
+        return bool(self._client.exists(lock_key))
 
 
 def build_cache(settings) -> MemoryCache:
@@ -216,15 +325,245 @@ def build_cache(settings) -> MemoryCache:
 
 
 def cache_get(app, key: Any) -> Any | None:
-    return app.state.cache.get(key)
+    cache = app.state.cache
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    if isinstance(cache, RedisCache):
+        try:
+            return _redis_flight_get(cache, key)
+        except Exception as exc:  # noqa: BLE001 - cache cannot break requests
+            cache._warn(f"redis flight coordination failed: {exc}")
+    return _local_flight_get(cache, key)
+
+
+def _redis_flight_get(cache: RedisCache, key: Any) -> Any | None:
+    fingerprint = _flight_key(cache, key)
+    token_slot = (id(cache), fingerprint)
+    tokens = _thread_tokens()
+    if token_slot in tokens:
+        return None
+    deadline = time.monotonic() + _FLIGHT_WAIT_SECONDS
+    while True:
+        epoch = cache.epoch()
+        full_key = cache._key_for_epoch(epoch, key)
+        lock_key = full_key + ":flight"
+        token = secrets.token_hex(16)
+        if cache.try_flight_lock_key(lock_key, token):
+            try:
+                if cache.epoch() != epoch:
+                    cache.release_flight_lock_key(lock_key, token)
+                    continue
+                hit = cache.get_at_epoch(key, epoch)
+                if hit is not None:
+                    cache.release_flight_lock_key(lock_key, token)
+                    return hit
+                tokens[token_slot] = _FlightToken(
+                    epoch=epoch,
+                    lock_key=lock_key,
+                    token=token,
+                    flight_key=(id(cache), fingerprint, epoch),
+                    cache=cache,
+                )
+                return None
+            except BaseException:
+                try:
+                    cache.release_flight_lock_key(lock_key, token)
+                except Exception:  # noqa: BLE001 - preserve original exception
+                    pass
+                raise
+        while time.monotonic() < deadline:
+            time.sleep(_FLIGHT_POLL_SECONDS)
+            if cache.epoch() != epoch:
+                break
+            hit = cache.get_at_epoch(key, epoch)
+            if hit is not None:
+                return hit
+            if not cache.flight_lock_exists_key(lock_key):
+                break
+        if time.monotonic() >= deadline:
+            return None
+
+
+def _local_flight_get(cache: Any, key: Any) -> Any | None:
+    fingerprint = _flight_key(cache, key)
+    token_slot = (id(cache), fingerprint)
+    if token_slot in _thread_tokens():
+        return None
+    owner_thread = threading.get_ident()
+    deadline = time.monotonic() + _FLIGHT_WAIT_SECONDS
+    while True:
+        epoch = cache.epoch()
+        local_key = (id(cache), fingerprint, epoch)
+        with _flight_guard:
+            flight = _local_flights.get(local_key)
+            if flight is None:
+                flight = _LocalFlight(owner_thread, epoch)
+                _local_flights[local_key] = flight
+                is_owner = True
+            else:
+                is_owner = flight.owner == owner_thread
+        if is_owner:
+            hit = cache.get_at_epoch(key, epoch)
+            if hit is not None:
+                with _flight_guard:
+                    current = _local_flights.get(local_key)
+                    if current is flight:
+                        _local_flights.pop(local_key, None)
+                        flight.done = True
+                        flight.event.set()
+                return hit
+            _thread_tokens()[token_slot] = _FlightToken(
+                epoch=epoch,
+                lock_key=None,
+                token="",
+                flight_key=local_key,
+                cache=cache,
+                flight=flight,
+            )
+            return None
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            flight.event.wait(timeout=remaining)
+        if flight.failed:
+            continue
+        hit = cache.get_at_epoch(key, epoch)
+        if hit is not None:
+            return hit
+        if flight.done:
+            return None
+        if time.monotonic() >= deadline:
+            with _flight_guard:
+                if _local_flights.get(local_key) is flight:
+                    _local_flights.pop(local_key, None)
+                    replacement = _LocalFlight(owner_thread, epoch)
+                    _local_flights[local_key] = replacement
+                    _thread_tokens()[token_slot] = _FlightToken(
+                        epoch=epoch,
+                        lock_key=None,
+                        token="",
+                        flight_key=local_key,
+                        cache=cache,
+                        flight=replacement,
+                    )
+                    return None
+            continue
 
 
 def cache_set(app, key: Any, value: Any, ttl: float) -> None:
-    app.state.cache.set(key, value, ttl)
+    cache = app.state.cache
+    fingerprint = _flight_key(cache, key)
+    token_slot = (id(cache), fingerprint)
+    token = _thread_tokens().pop(token_slot, None)
+    stale = False
+    if ttl > 0:
+        if token is None:
+            cache.set(key, value, ttl)
+        else:
+            try:
+                stale = cache.epoch() != token.epoch
+            except Exception:  # noqa: BLE001
+                stale = False
+            if not stale:
+                cache.set_at_epoch(key, value, ttl, token.epoch)
+    if token is not None and isinstance(cache, RedisCache) and token.lock_key:
+        try:
+            cache.release_flight_lock_key(token.lock_key, token.token)
+        except Exception as exc:  # noqa: BLE001
+            cache._warn(f"redis flight release failed: {exc}")
+    if token is not None:
+        with _flight_guard:
+            if (
+                token.flight is not None
+                and _local_flights.get(token.flight_key) is token.flight
+            ):
+                _local_flights.pop(token.flight_key, None)
+        if token.flight is not None:
+            token.flight.failed = stale
+            token.flight.done = not stale
+            token.flight.event.set()
+
+
+def cache_abort(app, key: Any) -> None:
+    """Release a failed cache fill so waiters can retry immediately."""
+    cache = app.state.cache
+    fingerprint = _flight_key(cache, key)
+    token_slot = (id(cache), fingerprint)
+    token = _thread_tokens().pop(token_slot, None)
+    if token is not None and isinstance(cache, RedisCache) and token.lock_key:
+        try:
+            cache.release_flight_lock_key(token.lock_key, token.token)
+        except Exception as exc:  # noqa: BLE001
+            cache._warn(f"redis flight release failed: {exc}")
+    if token is not None:
+        with _flight_guard:
+            if (
+                token.flight is not None
+                and _local_flights.get(token.flight_key) is token.flight
+            ):
+                _local_flights.pop(token.flight_key, None)
+        if token.flight is not None:
+            token.flight.failed = True
+            token.flight.event.set()
+
+
+def cache_abort_thread() -> None:
+    """Abort any flight owned by the current request thread."""
+    tokens = getattr(_local, "tokens", None)
+    if not tokens:
+        return
+    pending = list(tokens.values())
+    tokens.clear()
+    for token in pending:
+        cache = token.cache
+        if isinstance(cache, RedisCache) and token.lock_key:
+            try:
+                cache.release_flight_lock_key(token.lock_key, token.token)
+            except Exception as exc:  # noqa: BLE001
+                cache._warn(f"redis flight release failed: {exc}")
+        with _flight_guard:
+            if (
+                token.flight is not None
+                and _local_flights.get(token.flight_key) is token.flight
+            ):
+                _local_flights.pop(token.flight_key, None)
+        if token.flight is not None:
+            token.flight.failed = True
+            token.flight.event.set()
+
+
+def cache_cleanup(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Release singleflight ownership when a cached endpoint raises."""
+
+    # Resolve postponed annotations with the endpoint's own module globals.
+    # FastAPI inspects the wrapper's globals, which cannot see Request/Session
+    # imported by the router module unless we expose the evaluated signature.
+    evaluated_signature = inspect.signature(func, eval_str=True)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except BaseException:
+            cache_abort_thread()
+            raise
+
+    wrapper.__signature__ = evaluated_signature
+    wrapper.__annotations__ = {
+        name: parameter.annotation
+        for name, parameter in evaluated_signature.parameters.items()
+    }
+    return wrapper
 
 
 def invalidate_cache(app) -> None:
     app.state.cache.bump()
+    with _flight_guard:
+        flights = list(_local_flights.values())
+        _local_flights.clear()
+    for flight in flights:
+        flight.failed = True
+        flight.event.set()
 
 
 def cached(app, key: Any, ttl: float, factory: Callable[[], Any]) -> Any:
@@ -233,6 +572,10 @@ def cached(app, key: Any, ttl: float, factory: Callable[[], Any]) -> Any:
     hit = cache_get(app, key)
     if hit is not None:
         return hit
-    value = factory()
+    try:
+        value = factory()
+    except BaseException:
+        cache_abort(app, key)
+        raise
     cache_set(app, key, value, ttl)
     return value

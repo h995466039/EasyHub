@@ -303,8 +303,12 @@ def test_application_error_matrix_keeps_uniform_envelope(api):
     assert stale.json()["code"] == "REVISION_MISMATCH"
 
     unknown_scope = api.post(
-        f"/applications/{app_id}/grants",
-        json={"scopes": ["not.a.scope"], "audience": {"mode": "OWNER_ONLY"}},
+        f"/applications/{app_id}/grant-requests",
+        json={
+            "scopes": ["not.a.scope"],
+            "audience": {"mode": "OWNER_ONLY"},
+            "purpose": "验证未知权限字段",
+        },
     )
     assert unknown_scope.status_code == 422
     assert unknown_scope.json()["code"] == "VALIDATION_ERROR"
