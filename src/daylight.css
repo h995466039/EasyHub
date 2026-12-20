@@ -45,6 +45,8 @@ html:not(.night) .app {
   & .search-band h1{font-size:29px;font-weight:680}
   & .search-band .search{border-color:#dce0e7;box-shadow:0 2px 7px #19233808}
   & .search-band .search:focus-within{border-color:#ed895b;box-shadow:0 0 0 3px #ff702014}
+  & .primary{background:#c2410c;color:#fff}
+  & .primary:hover:not(:disabled){background:#9a3412}
   & .primary:hover{box-shadow:none}
   & .market .categories button.active{background:#fff0e8;color:#c94a18}
   & .resource:hover .app-icon,& .brand:hover svg{transform:none}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session as OrmSession
 
 from .constants import KIND_MANIFEST_FIELDS
@@ -10,6 +11,7 @@ from .models import (
     Artifact,
     Department,
     Domain,
+    Membership,
     Notification,
     Person,
     Review,
@@ -17,18 +19,24 @@ from .models import (
     ToolVersion,
 )
 from .services import access, orgtree, toolstats
+from .services.artifacts import artifact_payload, check_summary
 from .services.preconditions import etag
-from .timeutil import iso
+from .timeutil import iso, now_utc
 
 
-def brief_person(person: Person | None) -> dict | None:
+def brief_person(
+    person: Person | None, department: Department | None = None
+) -> dict | None:
     if person is None:
         return None
-    return {
+    payload = {
         "id": person.id,
         "display_name": person.display_name,
         "avatar_url": person.avatar_url,
     }
+    if department is not None:
+        payload["department"] = brief_department(department)
+    return payload
 
 
 def brief_department(department: Department | None) -> dict | None:
@@ -57,6 +65,30 @@ def department_map(db: OrmSession, ids: set[str]) -> dict[str, Department]:
     return {row.id: row for row in rows}
 
 
+def person_primary_department_map(
+    db: OrmSession, person_ids: set[str]
+) -> dict[str, Department]:
+    ids = {value for value in person_ids if value}
+    if not ids:
+        return {}
+    moment = now_utc()
+    rows = db.scalars(
+        select(Membership).where(
+            Membership.person_id.in_(ids),
+            Membership.is_primary.is_(True),
+            Membership.valid_from <= moment,
+            or_(Membership.valid_to.is_(None), Membership.valid_to > moment),
+        )
+    ).all()
+    dept_ids = {row.department_id for row in rows}
+    departments = department_map(db, dept_ids)
+    result: dict[str, Department] = {}
+    for row in sorted(rows, key=lambda item: (item.valid_from, item.id), reverse=True):
+        if row.person_id not in result and row.department_id in departments:
+            result[row.person_id] = departments[row.department_id]
+    return result
+
+
 def domain_map(db: OrmSession, ids: set[str]) -> dict[str, Domain]:
     if not ids:
         return {}
@@ -83,11 +115,20 @@ def audience_payload(
     mode: str,
     owner_dept_id: str,
     selected_ids: list[str] | None,
+    *,
+    revision: int = 1,
 ) -> dict:
     ids = access.audience_departments(db, mode, owner_dept_id, selected_ids)
     rows = department_map(db, ids)
     ordered = sorted(rows.values(), key=lambda row: (row.path_ids or [], row.name))
-    return {"mode": mode, "departments": [brief_department(row) for row in ordered]}
+    summary = access.audience_summary(
+        db, mode, owner_dept_id, selected_ids, revision=revision
+    )
+    return {
+        "mode": mode,
+        "departments": [brief_department(row) for row in ordered],
+        "summary": summary,
+    }
 
 
 def _actions_for(
@@ -137,15 +178,23 @@ def tool_cards(
     stats = toolstats.stats_for(db, ids)
     favorites = toolstats.my_favorite_ids(db, viewer.id, ids)
     versions = version_map(db, {row.current_version_id for row in tools})
-    departments = department_map(db, {row.owner_dept_id for row in tools})
+    departments = department_map(db, {row.owner_dept_id for row in tools} | {row.origin_dept_id for row in tools})
     all_departments = orgtree.all_departments(db, tools[0].org_id)
     domains = domain_map(db, {row.domain_id for row in tools if row.domain_id})
     people = person_map(db, {row.creator_id for row in tools})
+    creator_departments = person_primary_department_map(db, {row.creator_id for row in tools})
 
     cards: list[dict] = []
     for tool in tools:
         version = versions.get(tool.current_version_id or "")
         bucket = stats.get(tool.id, {})
+        audience = audience_payload(
+            db,
+            tool.audience_mode,
+            tool.owner_dept_id,
+            list(tool.audience_department_ids or []),
+            revision=tool.revision,
+        )
         cards.append(
             {
                 "id": tool.id,
@@ -156,7 +205,10 @@ def tool_cards(
                 "tags": list(tool.tags or []),
                 "domain": brief_domain(domains.get(tool.domain_id or "")),
                 "owner_department": brief_department(departments.get(tool.owner_dept_id)),
-                "creator": brief_person(people.get(tool.creator_id)),
+                "creator": brief_person(
+                    people.get(tool.creator_id), creator_departments.get(tool.creator_id)
+                ),
+                "status": tool.status,
                 "current_version": (
                     {
                         "id": version.id,
@@ -167,6 +219,7 @@ def tool_cards(
                     else None
                 ),
                 "audience_mode": tool.audience_mode,
+                "audience_summary": audience["summary"],
                 "updated_at": iso(tool.updated_at, tz),
                 "stats": bucket,
                 "my_favorite": tool.id in favorites,
@@ -229,6 +282,20 @@ def version_payload(
         "sha256": artifact.sha256 if artifact else None,
         "distributable": distributable,
         "state": version.state,
+        "name": version.name if version.name is not None else tool.name,
+        "summary": version.summary if version.summary is not None else tool.summary,
+        "instructions": version.instructions if version.instructions is not None else tool.instructions,
+        "kind": version.kind or tool.kind,
+        "manifest": dict(version.manifest or {}),
+        "audience": audience_payload(
+            db,
+            version.audience_mode,
+            tool.owner_dept_id,
+            list(version.audience_department_ids or []),
+            revision=version.audience_revision or 1,
+        ),
+        "artifact": artifact_payload(artifact) if artifact else None,
+        "check_summary": check_summary(artifact),
         "etag": etag(version.revision),
     }
     if include_actions:
@@ -244,29 +311,64 @@ def tool_detail(
     department: Department | None = None,
 ) -> dict:
     card = tool_cards(db, [tool], viewer, tz, department)[0]
-    versions = version_map(db, {tool.current_version_id})
+    versions = version_map(db, {tool.current_version_id, tool.current_version_id})
     version = versions.get(tool.current_version_id or "")
-    people = person_map(db, {tool.maintainer_id})
-    my_review = toolstats.my_review(db, viewer.id, tool.id)
+    people = person_map(db, {tool.creator_id, tool.maintainer_id})
+    people_departments = person_primary_department_map(db, {tool.creator_id, tool.maintainer_id})
+    latest_review = db.scalars(
+        select(Review)
+        .where(Review.person_id == viewer.id, Review.tool_id == tool.id)
+        .order_by(Review.revision.desc(), Review.id.desc())
+    ).first()
+    my_review = latest_review if latest_review is not None and latest_review.state == "ACTIVE" else None
+    artifact = artifact_for_version(db, version)
+    snapshot_kind = (version.kind if version and version.kind else tool.kind)
+    actions = _actions_for(
+        db, tool, version, viewer, department, include_admin=True
+    )
+    relations = []
+    if tool.creator_id == viewer.id:
+        relations.append("creator")
+    if tool.maintainer_id == viewer.id:
+        relations.append("maintainer")
+        actions.append("versions.create")
     card.update(
         {
-            "maintainer": brief_person(people.get(tool.maintainer_id)),
-            "instructions": tool.instructions,
+            "creator": brief_person(
+                people.get(tool.creator_id), people_departments.get(tool.creator_id)
+            ),
+            "maintainer": brief_person(
+                people.get(tool.maintainer_id), people_departments.get(tool.maintainer_id)
+            ),
+            "instructions": (
+                version.instructions
+                if version is not None and version.instructions is not None
+                else tool.instructions
+            ),
             "manifest": dict(version.manifest or {}) if version else {},
             "audience": audience_payload(
-                db, tool.audience_mode, tool.owner_dept_id, list(tool.audience_department_ids or [])
+                db,
+                tool.audience_mode,
+                tool.owner_dept_id,
+                list(tool.audience_department_ids or []),
+                revision=tool.revision,
             ),
             "source_type": version.source_type if version else None,
             "source_url": version.https_url if version else None,
+            "artifact": artifact_payload(artifact) if artifact else None,
             "my_review": review_payload(db, my_review, tz) if my_review else None,
-            "actions": _actions_for(
-                db, tool, version, viewer, department, include_admin=True
+            "my_review_state": (
+                latest_review.state if latest_review is not None else "NONE"
             ),
+            "my_review_etag": etag(latest_review.revision) if latest_review is not None else None,
+            "check_summary": check_summary(artifact),
+            "actions": list(dict.fromkeys(actions)),
+            "relations": relations,
             "revision": tool.revision,
             "etag": etag(tool.revision),
         }
     )
-    whisper = KIND_MANIFEST_FIELDS.get(tool.kind, ())
+    whisper = KIND_MANIFEST_FIELDS.get(snapshot_kind, ())
     card["manifest_fields"] = list(whisper)
     return card
 
@@ -275,14 +377,33 @@ def approval_payload(db: OrmSession, approval: Approval, tz: str) -> dict:
     submitter = db.get(Person, approval.submitted_by_id)
     tool = db.get(Tool, approval.tool_id)
     version = db.get(ToolVersion, approval.version_id) if approval.version_id else None
+    snapshot_name = (
+        version.name
+        if version is not None and version.name is not None
+        else (tool.name if tool is not None else "")
+    )
+    snapshot_kind = (
+        version.kind
+        if version is not None and version.kind
+        else (tool.kind if tool is not None else None)
+    )
     return {
         "id": approval.id,
         "subject_type": approval.subject_type,
         "tool_id": approval.tool_id,
-        "tool": {"id": tool.id, "name": tool.name, "kind": tool.kind} if tool else None,
+        "tool": (
+            {"id": tool.id, "name": snapshot_name, "kind": snapshot_kind}
+            if tool is not None
+            else None
+        ),
         "version_id": approval.version_id,
         "version": (
-            {"id": version.id, "semver": version.semver, "state": version.state}
+            {
+                "id": version.id,
+                "semver": version.semver,
+                "state": version.state,
+                "name": version.name if version.name is not None else (tool.name if tool else None),
+            }
             if version
             else None
         ),
@@ -292,7 +413,15 @@ def approval_payload(db: OrmSession, approval: Approval, tz: str) -> dict:
         "scope": {
             "kind": approval.scope_kind,
             "id": approval.scope_id,
-            "label": approval.scope_label,
+            "label": (
+                "全组织"
+                if approval.scope_kind == "ROOT"
+                else (
+                    db.get(Department, approval.scope_id).name
+                    if db.get(Department, approval.scope_id) is not None
+                    else approval.scope_label
+                )
+            ),
         },
         "state": approval.state,
         "decided_at": iso(approval.decided_at, tz),

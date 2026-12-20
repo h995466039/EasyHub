@@ -989,6 +989,7 @@ def membership_transfer(
 
 @router.get("/assignments")
 def list_assignments(
+    request: Request,
     department_id: str | None = None,
     person_id: str | None = None,
     role_id: str | None = None,
@@ -1000,13 +1001,25 @@ def list_assignments(
     management_perms = {"assignment.manage", "directory.read", "role.rename", "audit.read"}
     viewer_assignments = access.active_assignments(db, person.id, person.org_id)
     viewer_roles = access.roles_by_id(db, viewer_assignments)
-    management = []
-    for row in viewer_assignments:
-        role = viewer_roles.get(row.role_id)
-        if role is not None and any(
-            perm in (role.permission_keys or []) for perm in management_perms
+    selected_assignment_id = request.headers.get("X-Assignment-Id")
+    if selected_assignment_id:
+        selected = next((row for row in viewer_assignments if row.id == selected_assignment_id), None)
+        selected_role = viewer_roles.get(selected.role_id) if selected is not None else None
+        if (
+            selected is None
+            or selected_role is None
+            or not any(perm in (selected_role.permission_keys or []) for perm in management_perms)
         ):
-            management.append(row)
+            raise forbidden("当前任职无权查看任职目录。", "OUT_OF_SCOPE")
+        management = [selected]
+    else:
+        management = []
+        for row in viewer_assignments:
+            role = viewer_roles.get(row.role_id)
+            if role is not None and any(
+                perm in (role.permission_keys or []) for perm in management_perms
+            ):
+                management.append(row)
     if not management:
         raise forbidden("无权查看任职目录。")
     departments = orgtree.all_departments(db, person.org_id)
@@ -1171,7 +1184,7 @@ def revoke_assignment(
     assignment = lock_row(db, Assignment, assignment_id)
     if assignment is None or assignment.org_id != person.org_id:
         raise not_found("任职不存在。")
-    access.require_permission(
+    actor_assignment = access.require_permission(
         db,
         person,
         "assignment.manage",
@@ -1210,6 +1223,7 @@ def revoke_assignment(
     audit.record(
         db,
         actor=person,
+        assignment=actor_assignment,
         action="assignment.revoked",
         object_type="assignment",
         object_id=assignment.id,

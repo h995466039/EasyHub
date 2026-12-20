@@ -67,7 +67,11 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         key = request.headers.get("X-App-Key")
-        if not key or not request.url.path.startswith("/api/v1"):
+        if not key:
+            authorization = request.headers.get("Authorization", "")
+            if authorization.lower().startswith("bearer "):
+                key = authorization[7:].strip() or None
+        if not key or not request.url.path.startswith("/api/v1") and request.url.path.rstrip("/") != "/mcp":
             return await call_next(request)
         factory = request.app.state.session_factory
         db = factory()
@@ -82,6 +86,11 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
         started = time.perf_counter()
         response = await call_next(request)
         duration_ms = int((time.perf_counter() - started) * 1000)
+        is_mcp = request.url.path.rstrip("/") == "/mcp"
+        # MCP transport errors and business errors are different: an HTTP 200
+        # JSON-RPC result with isError must not count as a successful business
+        # response for application metrics.
+        business_error = response.headers.get("X-MCP-Business-Error") == "1"
         db = factory()
         try:
             db.add(
@@ -90,8 +99,9 @@ class AppRequestLogMiddleware(BaseHTTPMiddleware):
                     app_id=app_id,
                     method=request.method,
                     path=request.url.path[:400],
+                    channel="MCP" if is_mcp else "REST",
                     status_code=response.status_code,
-                    success=response.status_code < 400,
+                    success=response.status_code < 400 and not business_error,
                     duration_ms=duration_ms,
                     person_id=request.headers.get("X-Delegated-Person"),
                 )

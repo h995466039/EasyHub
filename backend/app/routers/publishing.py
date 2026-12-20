@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from ..config import Settings
-from ..constants import KIND_MANIFEST_FIELDS
+from ..constants import KIND_MANIFEST_FIELDS, UPLOAD_POLICY_REVISION
 from ..deps import get_current_person, get_db, get_settings
 from ..errors import ApiError, conflict, forbidden, invalid, not_found, too_large, unsupported_media
 from ..ids import new_id
@@ -35,7 +35,8 @@ from ..schemas import (
     VersionPatch,
 )
 from ..serializers import audience_payload, brief_department, brief_person
-from ..services import access, audit, orgtree, preview, score
+from ..services import access, audit, orgtree, pagination, preview, score
+from ..services.artifacts import artifact_payload, artifact_ready, check_summary
 from ..services.locking import lock_row
 from ..services.notify import notify
 from ..services.preconditions import etag, require_if_match
@@ -104,36 +105,65 @@ def _validate_domain(db: OrmSession, org_id: str, domain_id: str | None) -> None
 
 
 def _apply_basic(
-    db: OrmSession, tool: Tool, payload: ToolCreate | VersionCreate | VersionPatch, settings: Settings
+    db: OrmSession,
+    tool: Tool,
+    version: ToolVersion,
+    payload: ToolCreate | VersionCreate | VersionPatch,
+    settings: Settings,
 ) -> None:
-    if getattr(payload, "name", None) is not None:
-        tool.name = require_text(payload.name, "name", label="名称", max_len=NAME_MAX)
-    if getattr(payload, "summary", None) is not None:
-        tool.summary = optional_text(payload.summary, "summary", label="用途", max_len=SUMMARY_MAX)
-    if getattr(payload, "instructions", None) is not None:
-        tool.instructions = optional_text(
-            payload.instructions, "instructions", label="使用说明", max_len=INSTRUCTIONS_MAX
+    """Apply only the fields explicitly carried by the request to the version.
+
+    Omitted fields stay untouched; explicit empty strings/null clear a draft
+    field so the echoed draft matches what was saved. Tool-level listed fields
+    are projection of an approved version and never written here.
+    """
+    present = set(getattr(payload, "model_fields_set", set()) or set())
+    if "kind" in present and getattr(payload, "kind", None) is not None:
+        version.kind = payload.kind  # type: ignore[assignment]
+    if "name" in present:
+        version.name = optional_text(
+            getattr(payload, "name", None), "name", label="名称", max_len=NAME_MAX
         )
-    if getattr(payload, "domain_id", None) is not None:
-        _validate_domain(db, tool.org_id, payload.domain_id)
-        tool.domain_id = payload.domain_id
-    if getattr(payload, "tags", None) is not None:
-        tool.tags = normalize_tags(payload.tags)
-    if getattr(payload, "icon_key", None) is not None:
-        icon = (payload.icon_key or "").strip()
+    if "summary" in present:
+        version.summary = optional_text(
+            getattr(payload, "summary", None), "summary", label="用途", max_len=SUMMARY_MAX
+        )
+    if "instructions" in present:
+        version.instructions = optional_text(
+            getattr(payload, "instructions", None),
+            "instructions",
+            label="使用说明",
+            max_len=INSTRUCTIONS_MAX,
+        )
+    if "domain_id" in present:
+        domain_id = getattr(payload, "domain_id", None)
+        if domain_id:
+            _validate_domain(db, tool.org_id, domain_id)
+            version.domain_id = domain_id
+        else:
+            version.domain_id = None
+    if "tags" in present:
+        raw_tags = getattr(payload, "tags", None)
+        version.tags = normalize_tags(raw_tags) if raw_tags is not None else []
+    if "icon_key" in present:
+        icon = (getattr(payload, "icon_key", None) or "").strip()
         if icon and not icon.replace("-", "").replace("_", "").isalnum():
             raise invalid("icon_key 只能包含字母、数字、下划线和短横线。")
         if icon:
-            tool.icon_key = icon
-    if getattr(payload, "kind", None) is not None:
-        tool.kind = payload.kind
-    tool.updated_at = now_utc()
+            version.icon_key = icon
+        elif "icon_key" in present:
+            version.icon_key = None
+    version.updated_at = now_utc()
 
 
 def _apply_audience(
-    db: OrmSession, tool: Tool, version: ToolVersion, audience: Audience | None
+    db: OrmSession, tool: Tool, version: ToolVersion, audience: Audience | None, *, present: bool = False
 ) -> None:
     if audience is None:
+        if present:
+            version.audience_mode = "OWNER_ONLY"
+            version.audience_department_ids = []
+            version.audience_revision = (version.audience_revision or 1) + 1
         return
     mode = audience.mode
     selected: list[str] = []
@@ -144,22 +174,29 @@ def _apply_audience(
             if department_id in valid:
                 selected.append(department_id)
         selected = list(dict.fromkeys(selected))
-        others = [item for item in selected if item != tool.owner_dept_id]
-        if not others:
-            raise invalid(
-                "指定团队模式至少需要选择一个其他有效团队。",
-                [{"path": "audience.department_ids", "message": "请选择至少一个其他团队"}],
-            )
+        # Drafts may be saved before selecting target departments; submit
+        # completeness and preview block an incomplete SELECTED audience.
         version.audience_department_ids = selected
     else:
         version.audience_department_ids = []
     version.audience_mode = mode
+    version.audience_revision = (version.audience_revision or 1) + 1
 
 
 def _apply_source(
-    db: OrmSession, tool: Tool, version: ToolVersion, source: Source | None, person: Person
+    db: OrmSession,
+    tool: Tool,
+    version: ToolVersion,
+    source: Source | None,
+    person: Person,
+    *,
+    present: bool = False,
 ) -> None:
     if source is None:
+        if present:
+            version.source_type = None
+            version.artifact_id = None
+            version.https_url = None
         return
     if source.type == "FILE":
         if source.https_url:
@@ -195,8 +232,50 @@ def _apply_manifest(version: ToolVersion, manifest) -> None:
     version.manifest = data
 
 
-def _progress_step(tool: Tool, version: ToolVersion) -> str:
-    if not tool.name or not tool.summary:
+def _snapshot_defaults(tool: Tool) -> dict:
+    return {
+        "kind": tool.kind,
+        "name": tool.name,
+        "summary": tool.summary,
+        "instructions": tool.instructions,
+        "domain_id": tool.domain_id,
+        "tags": list(tool.tags or []),
+        "icon_key": tool.icon_key,
+    }
+
+
+def _version_snapshot(version: ToolVersion, tool: Tool) -> dict:
+    """Snapshot of declaration fields for a version, falling back for legacy rows."""
+    def pick(attr: str, default=None):
+        value = getattr(version, attr, None)
+        return getattr(tool, attr) if value is None else value
+
+    return {
+        "kind": pick("kind") or tool.kind,
+        "name": pick("name", "") or "",
+        "summary": pick("summary", "") or "",
+        "instructions": pick("instructions", "") or "",
+        "domain_id": version.domain_id if version.domain_id is not None else tool.domain_id,
+        "tags": list(version.tags) if version.tags is not None else list(tool.tags or []),
+        "icon_key": pick("icon_key", "") or "",
+    }
+
+
+def _project_version_to_tool(tool: Tool, version: ToolVersion) -> None:
+    snapshot = _version_snapshot(version, tool)
+    tool.kind = snapshot["kind"]
+    tool.name = snapshot["name"]
+    tool.summary = snapshot["summary"]
+    tool.instructions = snapshot["instructions"]
+    tool.domain_id = snapshot["domain_id"]
+    tool.tags = snapshot["tags"]
+    tool.icon_key = snapshot["icon_key"] or tool.kind.lower()
+    tool.audience_mode = version.audience_mode
+    tool.audience_department_ids = list(version.audience_department_ids or [])
+
+
+def _progress_step(version: ToolVersion) -> str:
+    if not (version.name or "").strip() or not (version.summary or "").strip():
         return "basic"
     if not version.source_type:
         return "source"
@@ -205,11 +284,12 @@ def _progress_step(tool: Tool, version: ToolVersion) -> str:
 
 def _version_payload(db: OrmSession, tool: Tool, version: ToolVersion, tz: str, *, full: bool = True) -> dict:
     artifact = db.get(Artifact, version.artifact_id) if version.artifact_id else None
+    snapshot = _version_snapshot(version, tool)
     payload = {
         "id": version.id,
         "tool_id": tool.id,
         "state": version.state,
-        "step": version.draft_step if version.state == "DRAFT" else None,
+        "step": version.draft_step if version.state in {"DRAFT", "RETURNED"} else None,
         "revision": version.revision,
         "etag": etag(version.revision),
         "semver": version.semver,
@@ -223,46 +303,44 @@ def _version_payload(db: OrmSession, tool: Tool, version: ToolVersion, tz: str, 
         "audience": audience_payload(
             db, version.audience_mode, tool.owner_dept_id, list(version.audience_department_ids or [])
         ),
+        "audience_revision": version.audience_revision or 1,
         "updated_at": iso(version.updated_at, tz),
         "returned_reason": version.returned_reason,
         "submitted_at": iso(version.submitted_at, tz),
         "published_at": iso(version.published_at, tz),
     }
     if artifact is not None:
-        payload["artifact"] = {
-            "id": artifact.id,
-            "filename": artifact.filename,
-            "size_bytes": artifact.size_bytes,
-            "sha256": artifact.sha256,
-            "check_state": artifact.check_state,
-            "check_reason": artifact.check_reason,
-        }
+        payload["artifact"] = artifact_payload(artifact)
     if full:
         payload.update(
             {
-                "tool": {"id": tool.id, "name": tool.name, "kind": tool.kind},
-                "name": tool.name,
-                "summary": tool.summary,
-                "instructions": tool.instructions,
-                "domain_id": tool.domain_id,
-                "tags": list(tool.tags or []),
-                "icon_key": tool.icon_key,
+                "tool": {"id": tool.id, "name": snapshot["name"], "kind": snapshot["kind"]},
+                "kind": snapshot["kind"],
+                "name": snapshot["name"],
+                "summary": snapshot["summary"],
+                "instructions": snapshot["instructions"],
+                "domain_id": snapshot["domain_id"],
+                "tags": snapshot["tags"],
+                "icon_key": snapshot["icon_key"],
             }
         )
     return payload
 
 
-def _completeness(db: OrmSession, tool: Tool, version: ToolVersion) -> list[dict[str, str]]:
+def _completeness(
+    db: OrmSession, tool: Tool, version: ToolVersion, settings: Settings | None = None
+) -> list[dict[str, str]]:
     fields: list[dict[str, str]] = []
+    snapshot = _version_snapshot(version, tool)
 
     def missing(path: str, message: str) -> None:
         fields.append({"path": path, "message": message})
 
-    if not tool.name.strip():
+    if not str(snapshot["name"]).strip():
         missing("name", "请填写名称")
-    if not tool.summary.strip():
+    if not str(snapshot["summary"]).strip():
         missing("summary", "请填写用途")
-    if not tool.instructions.strip():
+    if not str(snapshot["instructions"]).strip():
         missing("instructions", "请填写使用说明")
     if not version.semver:
         missing("semver", "请填写版本号")
@@ -272,14 +350,17 @@ def _completeness(db: OrmSession, tool: Tool, version: ToolVersion) -> list[dict
         artifact = db.get(Artifact, version.artifact_id) if version.artifact_id else None
         if artifact is None:
             missing("source.artifact_id", "请上传附件")
-        elif artifact.check_state != "PASSED":
-            missing("source.artifact_id", "附件尚未通过检查")
+        elif not artifact_ready(artifact, settings):
+            if settings is not None and settings.file_check_level == "CONTENT" and (artifact.check_level or "BASIC") == "BASIC":
+                missing("source.artifact_id", "当前附件仅通过基础格式检查，尚未完成内容检查")
+            else:
+                missing("source.artifact_id", "附件尚未通过检查")
     manifest = version.manifest or {}
     if not str(manifest.get("environment") or "").strip():
         missing("manifest.environment", "请填写适用环境")
     if not str(manifest.get("data_access") or "").strip():
         missing("manifest.data_access", "请填写数据访问声明")
-    for key in KIND_MANIFEST_FIELDS.get(tool.kind, ()):
+    for key in KIND_MANIFEST_FIELDS.get(snapshot["kind"] or tool.kind, ()):
         if not str(manifest.get(key) or "").strip():
             missing(f"manifest.{key}", "请补充该类型必填说明")
     if version.audience_mode == "SELECTED" and not [
@@ -371,7 +452,8 @@ def create_tool_draft(
 ):
     department = access.require_active_employment(db, person)
     access.require_permission(db, person, "tools.create")
-    tool = Tool(        org_id=person.org_id,
+    tool = Tool(
+        org_id=person.org_id,
         kind=payload.kind,
         creator_id=person.id,
         origin_dept_id=department.id,
@@ -384,7 +466,6 @@ def create_tool_draft(
     )
     db.add(tool)
     db.flush()
-    _apply_basic(db, tool, payload, settings)
     version = ToolVersion(
         id=new_id("v"),
         tool_id=tool.id,
@@ -394,16 +475,27 @@ def create_tool_draft(
         state="DRAFT",
         draft_step="basic",
         audience_mode="OWNER_ONLY",
+        audience_revision=1,
+        kind=payload.kind,
+        name="",
+        summary="",
+        instructions="",
+        domain_id=None,
+        tags=[],
+        icon_key=(payload.icon_key or payload.kind.lower()),
         revision=1,
     )
     db.add(version)
     db.flush()
-    _apply_audience(db, tool, version, payload.audience)
-    _apply_source(db, tool, version, payload.source, person)
+    present = set(getattr(payload, "model_fields_set", set()) or set())
+    _apply_basic(db, tool, version, payload, settings)
+    _apply_audience(db, tool, version, payload.audience, present="audience" in present)
+    _apply_source(db, tool, version, payload.source, person, present="source" in present)
     _apply_manifest(version, payload.manifest)
-    version.draft_step = _progress_step(tool, version)
-    tool.audience_mode = version.audience_mode
-    tool.audience_department_ids = list(version.audience_department_ids or [])
+    version.draft_step = _progress_step(version)
+    _project_version_to_tool(tool, version)
+    if not tool.icon_key:
+        tool.icon_key = payload.kind.lower()
     score.record_ownership(
         db,
         tool,
@@ -471,25 +563,41 @@ def create_version(
                 "新版本必须高于当前已上架版本。",
                 [{"path": "semver", "message": f"需高于 {current.semver}"}],
             )
+    base_version = db.get(ToolVersion, tool.current_version_id) if tool.current_version_id else None
+    base = _version_snapshot(base_version, tool) if base_version is not None else _snapshot_defaults(tool)
     version = ToolVersion(
         id=new_id("v"),
         tool_id=tool.id,
         semver=semver,
         change_note=payload.change_note or "",
-        manifest=dict((db.get(ToolVersion, tool.current_version_id).manifest or {}) if tool.current_version_id else {}),
+        manifest=dict(((base_version.manifest if base_version else {}) or {})),
+        source_type=base_version.source_type if base_version is not None else None,
+        artifact_id=base_version.artifact_id if base_version is not None else None,
+        https_url=base_version.https_url if base_version is not None else None,
         state="DRAFT",
         draft_step="basic",
-        audience_mode=tool.audience_mode,
-        audience_department_ids=list(tool.audience_department_ids or []),
+        audience_mode=base_version.audience_mode if base_version is not None else tool.audience_mode,
+        audience_department_ids=list(
+            (base_version.audience_department_ids if base_version is not None else tool.audience_department_ids) or []
+        ),
+        audience_revision=base_version.audience_revision if base_version is not None else 1,
+        kind=base["kind"],
+        name=base["name"],
+        summary=base["summary"],
+        instructions=base["instructions"],
+        domain_id=base["domain_id"],
+        tags=base["tags"],
+        icon_key=base["icon_key"],
         revision=1,
     )
     db.add(version)
     db.flush()
-    _apply_basic(db, tool, payload, settings)
-    _apply_audience(db, tool, version, payload.audience)
-    _apply_source(db, tool, version, payload.source, person)
+    present = set(getattr(payload, "model_fields_set", set()) or set())
+    _apply_basic(db, tool, version, payload, settings)
+    _apply_audience(db, tool, version, payload.audience, present="audience" in present)
+    _apply_source(db, tool, version, payload.source, person, present="source" in present)
     _apply_manifest(version, payload.manifest)
-    version.draft_step = _progress_step(tool, version)
+    version.draft_step = _progress_step(version)
     audit.record(
         db,
         actor=person,
@@ -535,25 +643,25 @@ def patch_version(
     if version.state not in {"DRAFT", "RETURNED"}:
         raise conflict("VERSION_NOT_EDITABLE", "已提交或已批准的版本不能原地修改。")
     require_if_match(request, version.revision)
-    _apply_basic(db, tool, payload, settings)
-    if payload.semver is not None:
-        version.semver = validate_semver(payload.semver)
+    present = set(getattr(payload, "model_fields_set", set()) or set())
+    _apply_basic(db, tool, version, payload, settings)
+    if "semver" in present:
+        raw_semver = (payload.semver or "").strip()
+        version.semver = validate_semver(raw_semver) if raw_semver else None
     if payload.change_note is not None:
         version.change_note = payload.change_note
-    _apply_audience(db, tool, version, payload.audience)
-    _apply_source(db, tool, version, payload.source, person)
+    _apply_audience(db, tool, version, payload.audience, present="audience" in present)
+    _apply_source(db, tool, version, payload.source, person, present="source" in present)
     _apply_manifest(version, payload.manifest)
     if payload.step is not None:
         version.draft_step = payload.step
-    else:
-        version.draft_step = _progress_step(tool, version)
+    elif not version.draft_step:
+        version.draft_step = _progress_step(version)
     if version.state == "RETURNED":
         version.state = "DRAFT"
-        version.returned_reason = None
+        # Keep the previous return opinion visible while revising.
     version.revision += 1
     version.updated_at = now_utc()
-    tool.audience_mode = version.audience_mode
-    tool.audience_department_ids = list(version.audience_department_ids or [])
     audit.record(
         db,
         actor=person,
@@ -629,6 +737,13 @@ async def upload_artifact(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(content)
     digest = hashlib.sha256(content).hexdigest()
+    checked = now_utc()
+    if settings.file_check_level == "CONTENT":
+        state = "NOT_CONNECTED"
+        reason = "尚未接入内容检查服务，附件暂不能用于正式分发"
+    else:
+        state = "PASSED"
+        reason = "基础格式检查通过（扩展名、大小、非空与 SHA-256），未做内容扫描"
     artifact = Artifact(
         id=artifact_id,
         org_id=person.org_id,
@@ -636,7 +751,11 @@ async def upload_artifact(
         size_bytes=len(content),
         sha256=digest,
         object_ref=relative,
-        check_state="PASSED",
+        check_state=state,
+        check_level=settings.file_check_level,
+        policy_revision=settings.file_check_policy_revision,
+        checked_at=checked,
+        check_reason=reason,
         uploaded_by_id=person.id,
     )
     db.add(artifact)
@@ -650,13 +769,7 @@ async def upload_artifact(
         request_id=request.state.request_id,
     )
     db.commit()
-    return {
-        "id": artifact.id,
-        "filename": artifact.filename,
-        "size_bytes": artifact.size_bytes,
-        "sha256": artifact.sha256,
-        "check_state": artifact.check_state,
-    }
+    return artifact_payload(artifact, settings)
 
 
 @router.get("/artifacts/{artifact_id}")
@@ -664,20 +777,70 @@ def get_artifact(
     artifact_id: str,
     db: OrmSession = Depends(get_db),
     person: Person = Depends(get_current_person),
+    settings: Settings = Depends(get_settings),
 ):
     artifact = db.get(Artifact, artifact_id)
     if artifact is None or artifact.org_id != person.org_id:
         raise not_found()
     if artifact.uploaded_by_id != person.id:
         raise not_found()
-    return {
-        "id": artifact.id,
-        "filename": artifact.filename,
-        "size_bytes": artifact.size_bytes,
-        "sha256": artifact.sha256,
-        "check_state": artifact.check_state,
-        "check_reason": artifact.check_reason,
-    }
+    return artifact_payload(artifact, settings)
+
+
+def _version_changes(
+    db: OrmSession, tool: Tool, version: ToolVersion
+) -> list[dict]:
+    current = db.get(ToolVersion, tool.current_version_id) if tool.current_version_id else None
+    if current is None:
+        return []
+    before = _version_snapshot(current, tool)
+    after = _version_snapshot(version, tool)
+    changes = []
+    for field, label in (
+        ("name", "名称"),
+        ("summary", "用途"),
+        ("instructions", "使用说明"),
+        ("domain_id", "领域"),
+        ("tags", "标签"),
+        ("kind", "类型"),
+    ):
+        if before.get(field) != after.get(field):
+            changes.append(
+                {"field": field, "label": label, "before": before.get(field), "after": after.get(field)}
+            )
+    if current.source_type != version.source_type or current.artifact_id != version.artifact_id or current.https_url != version.https_url:
+        changes.append(
+            {
+                "field": "source",
+                "label": "来源",
+                "before": {
+                    "type": current.source_type,
+                    "artifact_id": current.artifact_id,
+                    "https_url": current.https_url,
+                },
+                "after": {
+                    "type": version.source_type,
+                    "artifact_id": version.artifact_id,
+                    "https_url": version.https_url,
+                },
+            }
+        )
+    if current.audience_mode != version.audience_mode or list(current.audience_department_ids or []) != list(version.audience_department_ids or []):
+        changes.append(
+            {
+                "field": "audience",
+                "label": "共享范围",
+                "before": {
+                    "mode": current.audience_mode,
+                    "department_ids": list(current.audience_department_ids or []),
+                },
+                "after": {
+                    "mode": version.audience_mode,
+                    "department_ids": list(version.audience_department_ids or []),
+                },
+            }
+        )
+    return changes
 
 
 @router.post("/versions/{version_id}/submit-preview")
@@ -689,9 +852,10 @@ def submit_preview(
     settings: Settings = Depends(get_settings),
 ):
     version, tool = _owned_version(db, version_id, person)
+    access.require_active_employment(db, person)
     if version.state not in {"DRAFT", "RETURNED"}:
         raise conflict("VERSION_NOT_EDITABLE", "该版本已提交，不能重新预览。")
-    fields = _completeness(db, tool, version)
+    fields = _completeness(db, tool, version, settings)
     owner_dept_id, maintainer_id, ownership_changed = _current_owner(db, tool, person)
     reviewer_scope, reviewer, scope_kind, scope_label = _reviewer_for(
         db, tool, version, person, owner_dept_id
@@ -699,10 +863,51 @@ def submit_preview(
     from ..models import Department
 
     owner_department = db.get(Department, owner_dept_id)
+    previous_department = (
+        db.get(Department, tool.owner_dept_id) if ownership_changed else None
+    )
+    artifact = (
+        db.get(Artifact, version.artifact_id)
+        if version.source_type == "FILE" and version.artifact_id
+        else None
+    )
     blockers = [
         {"code": "FIELD_MISSING", "message": field["message"], "path": field["path"]}
         for field in fields
     ]
+    audience_info = audience_payload(
+        db,
+        version.audience_mode,
+        owner_dept_id,
+        list(version.audience_department_ids or []),
+        revision=version.audience_revision or 1,
+    )
+    summary = audience_info["summary"]
+    changes = _version_changes(db, tool, version)
+    if ownership_changed and previous_department is not None:
+        changes.insert(
+            0,
+            {
+                "field": "owner_department",
+                "label": "资产归属",
+                "before": {"id": previous_department.id, "name": previous_department.name},
+                "after": {"id": owner_dept_id, "name": owner_department.name if owner_department else ""},
+            },
+        )
+    payload = {
+        "owner_dept_id": owner_dept_id,
+        "maintainer_id": maintainer_id,
+        "ownership_changed": ownership_changed,
+        "audience_mode": version.audience_mode,
+        "audience_department_ids": list(version.audience_department_ids or []),
+        "audience_revision": version.audience_revision or 1,
+        "scope_kind": scope_kind,
+        "scope_id": reviewer_scope.scope_id,
+        "scope_label": scope_label,
+        "reviewer_available": reviewer is not None,
+        "policy_revision": UPLOAD_POLICY_REVISION,
+        "file_policy_revision": settings.file_check_policy_revision,
+    }
     preview_row = preview.create(
         db,
         settings,
@@ -711,17 +916,7 @@ def submit_preview(
         object_type="version",
         object_id=version.id,
         revision=version.revision,
-        payload={
-            "owner_dept_id": owner_dept_id,
-            "maintainer_id": maintainer_id,
-            "ownership_changed": ownership_changed,
-            "audience_mode": version.audience_mode,
-            "audience_department_ids": list(version.audience_department_ids or []),
-            "scope_kind": scope_kind,
-            "scope_id": reviewer_scope.scope_id,
-            "scope_label": scope_label,
-            "reviewer_available": reviewer is not None,
-        },
+        payload=payload,
     )
     audit.record(
         db,
@@ -739,23 +934,34 @@ def submit_preview(
         "revision": version.revision,
         "expires_at": iso(preview_row.expires_at, settings.time_zone),
         "owner_department": brief_department(owner_department),
+        "previous_owner_department": brief_department(previous_department),
+        "maintainer": brief_person(db.get(Person, maintainer_id)),
         "ownership_changed": ownership_changed,
         "audience": {
             "mode": version.audience_mode,
-            "departments": audience_payload(
-                db,
-                version.audience_mode,
-                owner_dept_id,
-                list(version.audience_department_ids or []),
-            )["departments"],
+            "departments": audience_info["departments"],
         },
+        "audience_summary": summary,
         "approval_scope": {
             "kind": scope_kind,
             "id": reviewer_scope.scope_id,
             "label": scope_label,
         },
         "reviewer_status": "AVAILABLE" if reviewer is not None else "UNAVAILABLE",
+        "reviewer_candidates": [
+            brief_person(candidate)
+            for _assignment, candidate in (
+                access.reviewer_candidates(db, reviewer_scope)
+                if reviewer is not None
+                else []
+            )
+        ][:5],
+        "changes": changes,
+        "policy_revision": UPLOAD_POLICY_REVISION,
+        "file_policy_revision": settings.file_check_policy_revision,
+        "check_summary": check_summary(artifact, settings),
         "can_submit": not blockers,
+        "confirm_required": ownership_changed,
         "blockers": blockers,
     }
 
@@ -787,7 +993,7 @@ def submit_version(
         object_id=version.id,
         revision=version.revision,
     )
-    fields = _completeness(db, tool, version)
+    fields = _completeness(db, tool, version, settings)
     if fields:
         raise ApiError(
             422,
@@ -799,6 +1005,10 @@ def submit_version(
     owner_dept_id, maintainer_id, ownership_changed = _current_owner(db, tool, person)
     if preview_row.payload.get("owner_dept_id") != owner_dept_id:
         raise conflict("OWNERSHIP_CHANGED", "主属已变化，请重新预览并确认归属。")
+    if preview_row.payload.get("audience_mode") != version.audience_mode or list(
+        preview_row.payload.get("audience_department_ids") or []
+    ) != list(version.audience_department_ids or []):
+        raise conflict("PREVIEW_STALE", "共享范围已变化，请重新预览后再提交。")
     if ownership_changed and not payload.confirm_ownership:
         raise conflict(
             "OWNERSHIP_CONFIRMATION_REQUIRED",
@@ -852,7 +1062,7 @@ def submit_version(
             person_id=reviewer.id,
             org_id=person.org_id,
             type="approval.pending",
-            text=f"「{tool.name}」{version.semver} 等待审核",
+            text=f"「{version.name if version.name is not None else tool.name}」{version.semver} 等待审核",
             target_type="approval",
             target_id=approval.id,
         )
@@ -861,9 +1071,13 @@ def submit_version(
         person_id=person.id,
         org_id=person.org_id,
         type="version.submitted",
-        text=f"「{tool.name}」{version.semver} 已提交审核",
-        target_type="tool",
-        target_id=tool.id,
+        text=(
+            f"「{version.name if version.name is not None else tool.name}」{version.semver} 已提交审核"
+            if candidates
+            else f"「{version.name if version.name is not None else tool.name}」{version.semver} 已提交，暂待分派审核人"
+        ),
+        target_type="approval",
+        target_id=approval.id,
     )
     audit.record(
         db,
@@ -881,6 +1095,13 @@ def submit_version(
         "version_id": version.id,
         "state": version.state,
         "revision": version.revision,
+        "semver": version.semver,
+        "submitted_at": iso(version.submitted_at, settings.time_zone),
+        "approval_scope": {
+            "kind": scope_kind,
+            "id": scope_id,
+            "label": scope_label,
+        },
         "approval": {"id": approval.id, "state": approval.state},
     }
 
@@ -1037,6 +1258,18 @@ def create_transfer(
     )
     if tool.status != "LISTED":
         raise conflict("TOOL_NOT_LISTED", "只有已上架工具可以移交。")
+    pending_transfer = db.scalars(
+        select(Transfer).where(
+            Transfer.tool_id == tool.id,
+            Transfer.state.in_(("PENDING_CONFIRM", "PENDING_APPROVAL")),
+        )
+    ).first()
+    if pending_transfer is not None:
+        raise conflict(
+            "TRANSFER_PENDING",
+            "该工具已有进行中的移交申请。",
+            details={"transfer_id": pending_transfer.id},
+        )
     target = db.get(Department, payload.new_department_id)
     if target is None or target.org_id != person.org_id or target.status != "ACTIVE":
         raise invalid("目标部门不存在或已停用。")
@@ -1118,6 +1351,161 @@ def create_transfer(
     }
 
 
+def _transfer_payload(db: OrmSession, transfer: Transfer, person: Person, tz: str) -> dict:
+    tool = db.get(Tool, transfer.tool_id)
+    approval = db.scalars(
+        select(Approval)
+        .where(Approval.transfer_id == transfer.id)
+        .order_by(Approval.created_at.desc(), Approval.id.desc())
+    ).first()
+    audience = audience_payload(
+        db,
+        transfer.audience_mode,
+        transfer.to_dept_id,
+        list(transfer.audience_department_ids or []),
+    )
+    actions: list[str] = []
+    if transfer.state == "PENDING_CONFIRM":
+        if person.id == transfer.from_maintainer_id and transfer.sender_confirmed_at is None:
+            actions.append("transfer.confirm_sender")
+        if person.id == transfer.to_maintainer_id and transfer.receiver_confirmed_at is None:
+            actions.append("transfer.confirm_receiver")
+    return {
+        "id": transfer.id,
+        "tool": (
+            {
+                "id": tool.id,
+                "name": tool.name,
+                "kind": tool.kind,
+                "status": tool.status,
+            }
+            if tool is not None
+            else None
+        ),
+        "from_department": brief_department(db.get(Department, transfer.from_dept_id)),
+        "to_department": brief_department(db.get(Department, transfer.to_dept_id)),
+        "from_maintainer": brief_person(db.get(Person, transfer.from_maintainer_id)),
+        "to_maintainer": brief_person(db.get(Person, transfer.to_maintainer_id)),
+        "created_by": brief_person(db.get(Person, transfer.created_by_id)),
+        "audience": audience,
+        "reason": transfer.reason,
+        "state": transfer.state,
+        "sender_confirmed": transfer.sender_confirmed_at is not None,
+        "receiver_confirmed": transfer.receiver_confirmed_at is not None,
+        "sender_confirmed_at": iso(transfer.sender_confirmed_at, tz),
+        "receiver_confirmed_at": iso(transfer.receiver_confirmed_at, tz),
+        "effective_at": iso(transfer.effective_at, tz),
+        "returned_reason": transfer.returned_reason,
+        "returned_at": iso(transfer.returned_at, tz),
+        "approval_id": approval.id if approval is not None else None,
+        "approval_state": approval.state if approval is not None else None,
+        "actions": actions,
+        "revision": transfer.revision,
+        "etag": etag(transfer.revision),
+        "created_at": iso(transfer.created_at, tz),
+    }
+
+
+@router.get("/transfers")
+def list_transfers(
+    request: Request,
+    state: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = 20,
+    db: OrmSession = Depends(get_db),
+    person: Person = Depends(get_current_person),
+    settings: Settings = Depends(get_settings),
+):
+    stmt = select(Transfer).where(Transfer.org_id == person.org_id)
+    if state and state.upper() != "ALL":
+        stmt = stmt.where(Transfer.state == state.upper())
+    rows = list(
+        db.scalars(
+            stmt.order_by(Transfer.created_at.desc(), Transfer.id.desc())
+        ).all()
+    )
+    assignment = None
+    assignment_id = request.headers.get("X-Assignment-Id")
+    if assignment_id:
+        try:
+            assignment = access.require_any_permission(
+                db,
+                person,
+                ("tools.transfer", "release.review", "ops.department"),
+                assignment_id=assignment_id,
+            )
+        except ApiError:
+            assignment = None
+    visible = []
+    for row in rows:
+        tool = db.get(Tool, row.tool_id)
+        involved = person.id in {
+            row.from_maintainer_id,
+            row.to_maintainer_id,
+            row.created_by_id,
+        } or (tool is not None and tool.creator_id == person.id)
+        if involved:
+            visible.append(row)
+            continue
+        if assignment is not None and tool is not None:
+            if access.assignment_covers_department(
+                db, assignment, tool.owner_dept_id
+            ) or access.assignment_covers_department(db, assignment, row.to_dept_id):
+                visible.append(row)
+    fp = pagination.fingerprint(
+        kind="transfers",
+        person=person.id,
+        assignment=assignment.id if assignment else None,
+        state=state,
+    )
+    window, next_cursor = pagination.paginate(visible, cursor, fp, limit)
+    return pagination.page_response(
+        [_transfer_payload(db, row, person, settings.time_zone) for row in window],
+        next_cursor,
+        total=len(visible),
+    )
+
+
+@router.get("/transfers/{transfer_id}")
+def get_transfer(
+    transfer_id: str,
+    request: Request,
+    db: OrmSession = Depends(get_db),
+    person: Person = Depends(get_current_person),
+    settings: Settings = Depends(get_settings),
+):
+    transfer = db.get(Transfer, transfer_id)
+    if transfer is None or transfer.org_id != person.org_id:
+        raise not_found("移交申请不存在或不可见。")
+    tool = db.get(Tool, transfer.tool_id)
+    involved = person.id in {
+        transfer.from_maintainer_id,
+        transfer.to_maintainer_id,
+        transfer.created_by_id,
+    } or (tool is not None and tool.creator_id == person.id)
+    if not involved:
+        assignment_id = request.headers.get("X-Assignment-Id")
+        allowed = False
+        if assignment_id:
+            try:
+                assignment = access.require_any_permission(
+                    db,
+                    person,
+                    ("tools.transfer", "release.review", "ops.department"),
+                    assignment_id=assignment_id,
+                )
+                if tool is not None and (
+                    access.assignment_covers_department(db, assignment, tool.owner_dept_id)
+                    or access.assignment_covers_department(db, assignment, transfer.to_dept_id)
+                ):
+                    allowed = True
+            except ApiError:
+                allowed = False
+        if not allowed:
+            raise not_found("移交申请不存在或不可见。")
+    return _transfer_payload(db, transfer, person, settings.time_zone)
+
+
 @router.post("/transfers/{transfer_id}/confirm")
 def confirm_transfer(
     transfer_id: str,
@@ -1133,15 +1521,22 @@ def confirm_transfer(
     if transfer.state not in {"PENDING_CONFIRM", "PENDING_APPROVAL"}:
         raise conflict("TRANSFER_NOT_PENDING", "该移交已结束，不能重复确认。")
     now = now_utc()
+    changed = False
     if person.id == transfer.from_maintainer_id:
-        transfer.sender_confirmed_at = transfer.sender_confirmed_at or now
+        if transfer.sender_confirmed_at is None:
+            transfer.sender_confirmed_at = now
+            changed = True
     elif person.id == transfer.to_maintainer_id:
-        transfer.receiver_confirmed_at = transfer.receiver_confirmed_at or now
+        if transfer.receiver_confirmed_at is None:
+            transfer.receiver_confirmed_at = now
+            changed = True
     else:
-        raise forbidden("只有交出方或接收方可以确认该移交。", "TRANSFER_FORBIDDEN")
+        raise not_found("移交申请不存在或不可见。")
+    require_if_match(request, transfer.revision)
     tool = lock_row(db, Tool, transfer.tool_id)
     if tool is None:
         raise not_found()
+    approval_payload = None
     if transfer.state == "PENDING_CONFIRM" and transfer.sender_confirmed_at and transfer.receiver_confirmed_at:
         scope_kind, scope_id, scope_label = access.approval_scope_for_audience(
             db,
@@ -1182,7 +1577,8 @@ def confirm_transfer(
         approval_payload = {"approval_id": approval.id, "state": approval.state}
     else:
         approval_payload = None
-    transfer.revision += 1 if transfer.state == "PENDING_CONFIRM" else 0
+    if transfer.state == "PENDING_CONFIRM" and changed:
+        transfer.revision += 1
     audit.record(
         db,
         actor=person,

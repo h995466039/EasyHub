@@ -2,15 +2,35 @@
 import { computed, ref } from 'vue'
 import { Bookmark, Check, Download, ExternalLink, Share2, Star, Archive, Send } from 'lucide-vue-next'
 import { team } from './data'
-import { businessArea, extraFields, visibility, reviewScope, canReview, date, number, safeUrl, saves, stars, uses, votes, type Entry } from './model'
-import { hub, me, modal, toast, bookmark, notify, closeModal, publish, showRatings, apiMode, submitReview, deleteEntryReview } from './store'
-import { downloadTool, openToolLink } from './api/client'
+import { FilePenLine, Plus, Pause, ArrowRightLeft } from 'lucide-vue-next'
+import { businessArea, extraFields, visibility, reviewScope, canReview, date, number, safeUrl, saves, stars, uses, votes, type Entry, type Review } from './model'
+import { hub, me, modal, toast, bookmark, notify, closeModal, publish, startNewVersion, openTransfer, showRatings, apiMode, apiMe, loadApi, submitReview, deleteEntryReview, refreshEntry, selected, showPerson } from './store'
+import {
+  downloadTool,
+  openToolLink,
+  getReviews,
+  archiveTool,
+  suspendTool,
+  createTransfer,
+  listDepartmentOptions,
+  listDepartmentMembers,
+} from './api/client'
+import type { ApiDepartment, ApiDepartmentMember } from './api/types'
+import { reviewFromApi } from './api/adapters'
 import AppIcon from './AppIcon.vue'
 import SampleMerge from './SampleMerge.vue'
 import { caseToolId } from './showcase'
 import { isDemo,areaInfo } from './store'
 const { item } = defineProps<{item:Entry}>()
 const owner = computed(()=>item.author===hub.uid)
+const canMaintain = computed(() => apiMode
+  ? Boolean(item.api?.relations?.includes('maintainer') || item.api?.actions?.includes('versions.create'))
+  : item.author === hub.uid)
+const hasPendingSubmission = computed(() => Boolean(item.api?.submissions?.some(s => s.state === 'PENDING')))
+const hasEditableSubmission = computed(() => Boolean(item.api?.submissions?.some(s => ['DRAFT', 'RETURNED'].includes(s.state))))
+const latestSubmission = computed(() => item.api?.submissions?.find(s => s.state === 'PENDING')
+  || item.api?.submissions?.find(s => s.state === 'RETURNED')
+  || item.api?.submissions?.[0])
 const live = computed(()=>item.status==='已上架')
 const statusLabel = computed(()=>{
   if (apiMode) {
@@ -24,6 +44,15 @@ const statusLabel = computed(()=>{
 const hiddenReviews = computed(()=>apiMode ? Math.max(0, item.base.votes - item.reviews.length) : item.base.votes)
 const saved = computed(()=>item.savers.includes(hub.uid))
 const previous = computed(()=>item.reviews.find(r=>r.uid===hub.uid))
+const canInteract = computed(() => apiMode
+  ? Boolean(item.api?.actions?.includes('reviews.write') || item.api?.actions?.includes('favorites.write'))
+  : item.author !== hub.uid)
+const canReviewAction = computed(() => apiMode
+  ? Boolean(item.api?.actions?.includes('reviews.write'))
+  : item.author !== hub.uid)
+const canFavorite = computed(() => apiMode
+  ? Boolean(item.api?.actions?.includes('favorites.write'))
+  : item.author !== hub.uid)
 const author = team[item.author]
 const audit = computed(()=>modal.value==='review' && canReview(item,hub.uid))
 const tab = ref(showRatings.value?'评价':'使用说明')
@@ -33,19 +62,144 @@ const reason = ref('')
 const reject = ref(false)
 const confirm = ref(false)
 const share = ref(false)
+const reviewsCursor = ref<string | null>(null)
+const loadingMoreReviews = ref(false)
+const actionBusy = ref(false)
+const actionError = ref('')
+const lifecycleReason = ref('')
+const showTransferForm = ref(false)
+const transferDepartments = ref<ApiDepartment[]>([])
+const transferDeptId = ref('')
+const transferMembers = ref<ApiDepartmentMember[]>([])
+const transferRecipientId = ref('')
+const transferReason = ref('')
+const transferLoadingMembers = ref(false)
+
+function contextFor(permission: string) {
+  return (apiMe.value?.contexts || []).find(context => context.capabilities.includes(permission)) || null
+}
+const canArchive = computed(() => apiMode && Boolean(item.api?.actions?.includes('tools.archive')))
+const canSuspend = computed(() => apiMode && Boolean(item.api?.actions?.includes('tools.suspend')))
+const canTransfer = computed(() => apiMode && Boolean(item.api?.actions?.includes('tools.transfer')))
+
+async function archiveCurrent() {
+  if (!canArchive.value || actionBusy.value || !item.api?.etag) return
+  const assignment = contextFor('tools.archive')
+  if (!assignment) { actionError.value = '当前任职没有归档权限'; return }
+  const reason = lifecycleReason.value.trim() || '维护人停止维护'
+  actionBusy.value = true
+  actionError.value = ''
+  try {
+    await archiveTool(item.id, assignment.assignment_id, item.api.etag, reason)
+    toast('工具已归档，已退出现行检索与分发')
+    await refreshEntry(item)
+    await loadApi()
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '归档失败'
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function suspendCurrent() {
+  if (!canSuspend.value || actionBusy.value || !item.api?.etag) return
+  const assignment = contextFor('tools.suspend')
+  if (!assignment) { actionError.value = '当前任职没有紧急暂停权限'; return }
+  const reason = lifecycleReason.value.trim()
+  if (!reason) { actionError.value = '紧急暂停必须填写原因'; return }
+  actionBusy.value = true
+  actionError.value = ''
+  try {
+    await suspendTool(item.id, assignment.assignment_id, item.api.etag, reason)
+    toast('工具已紧急停止分发，未兑换下载引用已失效')
+    await refreshEntry(item)
+    await loadApi()
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '暂停失败'
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function openTransferForm() {
+  showTransferForm.value = true
+  actionError.value = ''
+  if (!transferDepartments.value.length) {
+    try {
+      const page = await listDepartmentOptions()
+      transferDepartments.value = page.items || []
+    } catch (error) {
+      actionError.value = error instanceof Error ? error.message : '部门列表加载失败'
+    }
+  }
+}
+
+async function loadTransferMembers() {
+  transferMembers.value = []
+  transferRecipientId.value = ''
+  if (!transferDeptId.value) return
+  transferLoadingMembers.value = true
+  try {
+    const directory = contextFor('directory.read') || contextFor('departments.read')
+    if (!directory) throw new Error('没有可查询成员的目录任职')
+    const page = await listDepartmentMembers(transferDeptId.value, directory.assignment_id, false)
+    transferMembers.value = page.items || []
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '目标部门成员加载失败'
+  } finally {
+    transferLoadingMembers.value = false
+  }
+}
+
+async function submitTransfer() {
+  if (actionBusy.value) return
+  const assignment = contextFor('tools.transfer')
+  if (!assignment) { actionError.value = '当前任职没有移交权限'; return }
+  if (!transferDeptId.value || !transferRecipientId.value) {
+    actionError.value = '请选择接收部门与接收维护人'
+    return
+  }
+  if (!transferReason.value.trim()) {
+    actionError.value = '请填写移交原因'
+    return
+  }
+  actionBusy.value = true
+  actionError.value = ''
+  try {
+    const created = await createTransfer(item.id, assignment.assignment_id, {
+      new_department_id: transferDeptId.value,
+      new_maintainer_id: transferRecipientId.value,
+      audience: { mode: 'OWNER_ONLY' },
+      reason: transferReason.value.trim(),
+    })
+    toast('移交申请已发起，等待交出方与接收方确认')
+    showTransferForm.value = false
+    openTransfer(created.id)
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '移交申请创建失败'
+  } finally {
+    actionBusy.value = false
+  }
+}
 const link = computed(()=>location.href.split('#')[0]+'#tool/'+item.id)
 async function rate() {
-  if (!rating.value || owner.value || !live.value) return
+  if (!rating.value || !canReviewAction.value || !live.value) return
   try {
     if (apiMode) {
       await submitReview(item, rating.value, review.value)
-      toast('评价已保存')
+      toast(previous.value ? '评价已保存' : '评价已发表')
       return
     }
     item.reviews = [{uid:hub.uid, time:Date.now(), text:review.value, score:rating.value}, ...item.reviews.filter(r=>r.uid!==hub.uid)]
     notify(item,`${me.value.name}评价了你的「${item.name}」`);toast('评价已保存')
   } catch (error) {
-    toast(error instanceof Error ? error.message : '评价保存失败')
+    const message = error instanceof Error ? error.message : '评价保存失败'
+    if (apiMode && error && typeof error === 'object' && 'status' in error && [409, 412, 428].includes(Number((error as {status?: number}).status))) {
+      await refreshEntry(item)
+      toast('评价状态已更新，已载入最新版本，请核对后重试')
+    } else {
+      toast(message)
+    }
   }
 }
 async function removeRating() {
@@ -57,6 +211,29 @@ async function removeRating() {
   } catch (error) {
     toast(error instanceof Error ? error.message : '撤销失败')
   }
+}
+async function loadMoreReviews() {
+  if (!apiMode || !item.api?.reviewsCursor || loadingMoreReviews.value) return
+  loadingMoreReviews.value = true
+  try {
+    const page = await getReviews(item.id, item.api.reviewsCursor)
+    const existing = new Set(item.reviews.map(r => r.uid))
+    for (const review of page.items || []) {
+      const mapped = reviewFromApi(review)
+      if (!existing.has(mapped.uid)) {
+        item.reviews.push(mapped)
+        existing.add(mapped.uid)
+      }
+    }
+    item.api.reviewsCursor = page.next_cursor || null
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '评价加载失败')
+  } finally {
+    loadingMoreReviews.value = false
+  }
+}
+function openReviewer(uid: number) {
+  if (!apiMode) showPerson(uid)
 }
 function decide(approve:boolean) {
   if (!audit.value || (!approve && !reason.value)) return
@@ -106,6 +283,7 @@ async function acquire() {
       }
     }
     if (!owner.value && !item.users.includes(hub.uid)) item.users.push(hub.uid)
+    await refreshEntry(item)
     return
   }
   if (item.source.kind==='url') {
@@ -134,10 +312,20 @@ async function acquire() {
     </div>
     <p>{{ item.desc }}</p>
     <div class="row byline"><img :src="author.face" alt=""/>{{ author.name }} · {{ item.domain }} · {{ date(item.time) }}</div>
-    <div v-if="live" class="row metrics"><span class="metric"><Star class="star" :size="17"/>{{ stars(item) }} ({{ votes(item) }} 人评分)</span><span>{{ number(uses(item)) }} 人{{ item.source.kind==='url'?'访问':'下载' }}</span><span>{{ number(saves(item)) }} 收藏</span></div>
+    <div v-if="live" class="row metrics">
+      <span class="metric"><Star class="star" :size="17"/>{{ stars(item) }} ({{ votes(item) }} 人评分)</span>
+      <template v-if="item.source.kind==='url'">
+        <span>{{ number(item.api?.linkOpens ?? item.base.uses) }} 次访问</span>
+      </template>
+      <template v-else>
+        <span>{{ number(uses(item)) }} 次下载</span>
+        <span>{{ number(item.api?.downloaders ?? item.base.adopters ?? 0) }} 人下载</span>
+      </template>
+      <span>{{ number(saves(item)) }} 收藏</span>
+    </div>
     <div v-if="live" class="row tools">
       <button class="primary" @click="acquire"><component :is="item.source.kind==='url'?ExternalLink:Download" :size="17"/>{{ item.source.kind==='demo'?'下载示例说明':item.source.kind==='url'?'访问工具':'下载工具' }}</button>
-      <button class="secondary" v-if="!owner" :class="{accent:saved}" @click="bookmark(item)"><Bookmark :size="16" :fill="saved?'currentColor':'none'"/>{{ saved?'已收藏':'收藏' }}</button>
+      <button class="secondary" v-if="canFavorite" :class="{accent:saved}" @click="bookmark(item)"><Bookmark :size="16" :fill="saved?'currentColor':'none'"/>{{ saved?'已收藏':'收藏' }}</button>
       <button class="secondary" @click="share=!share"><Share2 :size="16"/>分享</button>
     </div>
     <div v-if="share" class="sharing"><div class="row"><input :value="link" readonly aria-label="分享链接" @focus="($event.target as HTMLInputElement).select()"/><button class="secondary" @click="copy">复制链接</button></div><small>仅限有访问权限的同事{{ apiMode ? ' · 打开链接后需登录并具备访问权限' : ' · 本地原型的发布数据不跨浏览器同步' }}</small></div>
@@ -154,25 +342,44 @@ async function acquire() {
           <dt>数据访问</dt><dd>{{ item.manifest.access }}</dd>
           <template v-for="(field,i) in extraFields[item.kind]" :key="field"><dt>{{ field }}</dt><dd>{{ item.manifest.fields[i] }}</dd></template>
         </template>
+        <template v-if="apiMode && item.api?.checkSummary">
+          <dt>附件检查</dt>
+          <dd>
+            {{ item.api.checkSummary.level === 'CONTENT' ? '内容检查' : '基础格式检查' }} ·
+            {{ item.api.checkSummary.state === 'PASSED'
+              ? (item.api.checkSummary.level === 'CONTENT' ? '已通过' : '通过（未做内容扫描）')
+              : item.api.checkSummary.state === 'NOT_CONNECTED' ? '未接入内容检查'
+              : item.api.checkSummary.state === 'FAILED' ? '未通过'
+              : item.api.checkSummary.state === 'TIMEOUT' ? '超时' : '检查中' }}
+          </dd>
+        </template>
       </dl>
       <h3 v-if="!live">使用说明</h3>
       <p>{{ item.instructions }}</p>
       <div class="row tag-line"><span v-for="t in item.tags" :key="t"># {{ t }}</span></div>
     </div>
     <template v-else>
-      <form v-if="!owner" @submit.prevent="rate">
-        <div class="row rate">你的评分 <button v-for="i in 5" :key="i" type="button" :aria-label="`${i} 星`" @click="rating=i"><Star :size="22" :class="{star:i<=rating}"/></button></div>
-        <textarea v-model.trim="review" placeholder="分享使用场景或改进建议（选填）" aria-label="评价内容" maxlength="500" rows="3"/>
+      <form v-if="canReviewAction" @submit.prevent="rate">
+        <div class="row rate">你的评分 <button v-for="i in 5" :key="i" type="button" :aria-label="`${i} 星`" :aria-pressed="rating===i" @click="rating=i"><Star :size="24" :class="{star:i<=rating}"/></button></div>
+        <textarea v-model.trim="review" placeholder="分享使用场景或改进建议（选填，最多 500 字）" aria-label="评价内容" maxlength="500" rows="3"/>
         <div class="row form-actions">
           <button v-if="previous" class="secondary" type="button" @click="removeRating">撤销评价</button>
-          <button class="primary" :disabled="!rating"><Send :size="15"/>{{ previous?'更新评价':'发表评价' }}</button>
+          <button class="primary" :disabled="!rating"><Send :size="15"/>{{ previous ? '更新评价' : (item.api?.myReviewState === 'RETRACTED' ? '重新评价' : '发表评价') }}</button>
         </div>
       </form>
+      <p v-else-if="apiMode" class="minor">作者与当前维护人不能评价或收藏该工具。</p>
       <div v-for="r in item.reviews" :key="r.uid" class="review">
-        <div class="row"><img :src="team[r.uid].face" alt=""/>{{ team[r.uid].name }}<Star :size="14" class="star"/>{{ r.score }}<small>{{ date(r.time) }}</small></div>
+        <div class="row">
+          <img v-if="team[r.uid]?.face" :src="team[r.uid].face" alt=""/>
+          <span v-else class="avatar-letter">{{ (team[r.uid]?.name || '同').slice(0,1) }}</span>
+          {{ team[r.uid]?.name || '同事' }}<Star :size="14" class="star"/>{{ r.score }}<small>{{ date(r.time) }}</small>
+        </div>
         <p v-if="r.text">{{ r.text }}</p>
       </div>
-      <p class="minor" v-if="hiddenReviews">另有 {{ hiddenReviews }} 条历史评分</p>
+      <button v-if="apiMode && hiddenReviews > 0" type="button" class="secondary load-more" :disabled="loadingMoreReviews" @click="loadMoreReviews">
+        {{ loadingMoreReviews ? '正在加载…' : `继续读取评价（还有 ${hiddenReviews} 条）` }}
+      </button>
+      <p class="minor" v-if="hiddenReviews > 0 && !apiMode">另有 {{ hiddenReviews }} 条历史评分</p>
       <p class="minor" v-if="!votes(item)">暂无评价</p>
     </template>
     <template v-if="!apiMode && audit">
@@ -186,27 +393,76 @@ async function acquire() {
       <button v-else-if="!confirm" class="row" @click="confirm=true"><Archive :size="16"/>归档工具</button>
       <div class="row form-actions" v-else><span>归档后将从集市和榜单移除</span><button @click="confirm=false">取消</button><button class="secondary" @click="item.status='已归档';closeModal();toast('工具已归档')">确认归档</button></div>
     </div>
-    <div class="owner" v-else-if="apiMode && owner && tab==='使用说明'">
-      <p class="minor" v-if="live && item.api?.pendingVersion">新版本已提交，等待独立审核人处理；当前上架版本继续可用</p>
-      <template v-else-if="live && item.api?.returnedReason">
-        <p class="minor">新版本退回原因：{{ item.api.returnedReason }}</p>
-        <button class="secondary" @click="publish(item)">编辑后重新提交</button>
+    <div class="owner" v-else-if="apiMode && (canMaintain || canArchive || canSuspend || canTransfer) && tab==='使用说明'">
+      <template v-if="canMaintain">
+      <p class="minor" v-if="live && hasPendingSubmission">
+        申报版本 v{{ latestSubmission?.semver }} 已提交，等待独立审核人处理；当前上架版本 v{{ item.version }} 继续可用。
+      </p>
+      <template v-else-if="hasEditableSubmission">
+        <p v-if="latestSubmission?.state === 'RETURNED'" class="minor">
+          申报版本 v{{ latestSubmission?.semver }} 被退回：{{ latestSubmission?.returned_reason || '请修改后重新提交' }}
+        </p>
+        <p v-else class="minor">申报版本 v{{ latestSubmission?.semver }} 草稿可继续编辑。</p>
+        <button class="secondary" @click="publish(item)"><FilePenLine :size="15"/>继续修改</button>
       </template>
-      <template v-else-if="item.api?.returnedReason || item.status==='已退回'">
-        <p v-if="item.reason || item.api?.returnedReason">退回原因：{{ item.reason || item.api?.returnedReason }}</p>
-        <button class="secondary" @click="publish(item)">编辑后重新提交</button>
-      </template>
-      <p class="minor" v-else-if="item.status==='待审核'">等待独立审核人处理</p>
       <template v-else-if="item.status==='已归档'">
-        <button class="secondary" @click="publish(item)">重新提交审核</button>
+        <p class="minor">工具已归档并退出现行分发，发新版并通过审核后才可重新上架。</p>
+        <button class="secondary" @click="startNewVersion(item)"><Plus :size="15"/>发新版重新提交</button>
       </template>
-      <p v-else-if="item.status==='已暂停'" class="minor">工具已被暂停，当前不可下载或访问，请联系平台运营处理</p>
+      <template v-else-if="live">
+        <p class="minor">当前上架版本 v{{ item.version }} · 可作为维护人发布新版本，新版本经审批后才会替换在架内容。</p>
+        <button class="secondary" @click="startNewVersion(item)"><Plus :size="15"/>发布新版本</button>
+      </template>
+      <p v-else-if="item.status==='已暂停'" class="minor">工具已被暂停，当前不可下载或访问，请联系平台运营处理。</p>
+      <p v-else-if="item.status==='待审核'" class="minor">等待独立审核人处理。</p>
+      </template>
+      <div v-if="apiMode && (canArchive || canSuspend || canTransfer)" class="lifecycle-box">
+        <strong>维护与生命周期</strong>
+        <p class="minor">
+          归档用于停止常规维护并退出检索/分发；紧急暂停立即停止分发；归属移交需交出方、接收方确认与独立审核后才生效。
+        </p>
+        <div v-if="canArchive || canSuspend" class="row lifecycle-row">
+          <input v-model="lifecycleReason" maxlength="300" :placeholder="canSuspend ? '原因（紧急暂停必填）' : '原因（选填）'" aria-label="操作原因"/>
+          <button v-if="canArchive && live" type="button" class="secondary small-btn" :disabled="actionBusy" @click="archiveCurrent"><Archive :size="14"/>归档停止维护</button>
+          <button v-if="canSuspend" type="button" class="secondary danger-btn small-btn" :disabled="actionBusy || !lifecycleReason.trim()" @click="suspendCurrent"><Pause :size="14"/>紧急暂停分发</button>
+        </div>
+        <div v-if="canTransfer && live" class="row lifecycle-row">
+          <button v-if="!showTransferForm" type="button" class="secondary small-btn" @click="openTransferForm"><ArrowRightLeft :size="14"/>发起归属移交</button>
+          <button v-else type="button" class="secondary small-btn" @click="showTransferForm = false">收起源移交表单</button>
+        </div>
+        <div v-if="showTransferForm" class="transfer-form">
+          <label>接收部门
+            <select v-model="transferDeptId" @change="loadTransferMembers">
+              <option value="">请选择有效部门</option>
+              <option v-for="dept in transferDepartments" :key="dept.id" :value="dept.id">{{ dept.name }}</option>
+            </select>
+          </label>
+          <label>接收维护人
+            <select v-model="transferRecipientId" :disabled="transferLoadingMembers || !transferMembers.length">
+              <option value="">{{ transferLoadingMembers ? '正在加载成员…' : (transferMembers.length ? '请选择接收人' : '请先选择部门') }}</option>
+              <option v-for="member in transferMembers" :key="member.person.id" :value="member.person.id">
+                {{ member.person.display_name || member.person.name }} · {{ member.job_title || '员工' }}
+              </option>
+            </select>
+          </label>
+          <label>移交原因
+            <input v-model="transferReason" maxlength="300" placeholder="说明移交背景与后续维护安排"/>
+          </label>
+          <button type="button" class="primary small-btn" :disabled="actionBusy || !transferDeptId || !transferRecipientId || !transferReason.trim()" @click="submitTransfer">
+            <ArrowRightLeft :size="14"/>提交双方确认
+          </button>
+        </div>
+        <p v-if="actionError" class="error lifecycle-error" role="alert">{{ actionError }}</p>
+      </div>
+    </div>
+    <div class="owner" v-else-if="apiMode && !canMaintain && item.status==='已上架' && item.api?.relations?.includes('creator') && tab==='使用说明'">
+      <p class="minor">你是历史贡献者；当前维护关系不在你名下，仅可查看公开署名与已上架内容。</p>
     </div>
   </section>
 </template>
 <style scoped>
 .properties{margin:17px 0;display:grid;grid-template-columns:88px minmax(0,1fr);background:#f7f8fa;padding:15px 18px;border-radius:8px;gap:9px 14px;line-height:1.6;font-size:13px}.properties dt{color:#717986}.properties dd{margin:0;color:#343c4a;white-space:pre-line}
 @media(max-width:500px){.properties{padding:13px;grid-template-columns:73px minmax(0,1fr);gap:8px}.detail .tools{gap:6px}.detail .tools button{font-size:13px;padding:0 7px}.detail .heading{--icon:42px;gap:10px}.detail .heading .minor{flex-wrap:wrap}.detail .metrics{font-size:12px}}
-.detail{overflow-wrap:anywhere}.heading{gap:15px;--icon:56px;padding-right:30px}.heading .minor{gap:8px;margin-top:5px}.detail p{line-height:1.8;color:#545b68;margin:16px 0;white-space:pre-line}.byline,.metrics,.review>div{font-size:13px;gap:8px;color:#626975}.byline img,.review img{width:25px;border-radius:50%}.metrics{gap:16px;flex-wrap:wrap;margin:18px 0}.tools{gap:10px;flex-wrap:wrap;margin-bottom:8px}.sharing{margin-top:15px}.sharing .row{gap:8px}.sharing small{display:block;margin-top:7px}.tabs{margin-top:20px}.manual{margin-top:18px}.tag-line{font-size:13px;color:#838996;gap:12px;flex-wrap:wrap;margin:18px 0}.owner{border-top:1px solid var(--line);margin-top:22px;padding-top:16px;color:var(--muted)}.owner .row{gap:6px}.owner button:hover{color:var(--orange)}.form-actions{margin-top:14px}.rate{gap:6px;font-weight:550}.rate button{color:#c3c6cd;display:flex}form{display:grid;gap:12px;margin:20px 0}form .primary{justify-self:end}.review{padding-top:15px}.review small{margin-left:auto}.review p{margin:9px 0 0}.review+.review{margin-top:16px;border-top:1px solid var(--line)}
+.detail{overflow-wrap:anywhere}.lifecycle-box{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:#fafbfc;display:grid;gap:9px}.lifecycle-box strong{font-size:13px}.lifecycle-row{gap:8px;flex-wrap:wrap}.lifecycle-row input{flex:1;min-width:160px;height:32px;border:1px solid #dfe3ea;border-radius:7px;padding:0 8px;font-size:12px}.lifecycle-row select,.transfer-form select,.transfer-form input{height:32px;border:1px solid #dfe3ea;border-radius:7px;padding:0 8px;font-size:12px;background:#fff}.small-btn{height:30px;padding:0 9px;font-size:12px;border-radius:7px;gap:4px}.danger-btn{color:#b42318;border-color:#f3c4bf}.transfer-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px;border-radius:8px;background:#fff;border:1px solid var(--line)}.transfer-form label{display:grid;gap:4px;font-size:12px;color:#5d6675}.transfer-form label:last-of-type{grid-column:1/-1}.transfer-form button{justify-self:start}.lifecycle-error{background:#fff1ef;color:#9c3424;padding:7px 9px;border-radius:6px;font-size:12px}.heading{gap:15px;--icon:56px;padding-right:30px}.heading .minor{gap:8px;margin-top:5px}.detail p{line-height:1.8;color:#545b68;margin:16px 0;white-space:pre-line}.byline,.metrics,.review>div{font-size:13px;gap:8px;color:#626975}.byline img,.review img{width:25px;border-radius:50%}.avatar-letter{width:25px;height:25px;border-radius:50%;background:#fff1e7;color:#b84307;display:grid;place-items:center;font-size:12px;font-weight:650}.load-more{margin-top:10px}.rate button[aria-pressed=true]{color:#d97706}.metrics{gap:16px;flex-wrap:wrap;margin:18px 0}.tools{gap:10px;flex-wrap:wrap;margin-bottom:8px}.sharing{margin-top:15px}.sharing .row{gap:8px}.sharing small{display:block;margin-top:7px}.tabs{margin-top:20px}.manual{margin-top:18px}.tag-line{font-size:13px;color:#838996;gap:12px;flex-wrap:wrap;margin:18px 0}.owner{border-top:1px solid var(--line);margin-top:22px;padding-top:16px;color:var(--muted)}.owner .row{gap:6px}.owner button:hover{color:var(--orange)}.form-actions{margin-top:14px}.rate{gap:6px;font-weight:550}.rate button{color:#c3c6cd;display:flex}form{display:grid;gap:12px;margin:20px 0}form .primary{justify-self:end}.review{padding-top:15px}.review small{margin-left:auto}.review p{margin:9px 0 0}.review+.review{margin-top:16px;border-top:1px solid var(--line)}
 @media(max-width:490px){.tools{gap:7px}.tools button{padding:0 9px;font-size:13px}.metrics{gap:9px;font-size:12px}.heading{--icon:44px}.byline{font-size:12px}}
 </style>

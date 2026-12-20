@@ -72,6 +72,7 @@ KNOWN_PERMISSIONS = (
     "ops.department",
     "ops.platform",
     "app.metrics",
+    "app.manage",
     "rankings.read",
     "statistics.read",
     "usage.write",
@@ -204,9 +205,51 @@ METRIC_DEFINITIONS: dict[str, dict[str, str]] = {
     },
     "p95_ms": {
         "label": "响应耗时 P95",
-        "definition": "应用请求响应耗时的第 95 百分位。",
+        "definition": "应用请求响应耗时的第 95 百分位，按升序第 ceil(0.95 × N) 个取值。",
         "source": "应用请求日志。",
         "deduplication": "按请求 ID 去重后计算。",
+    },
+    "stats_delay_minutes": {
+        "label": "统计延迟",
+        "definition": "最近一次统计投影与事实时间的延迟（分钟）。",
+        "source": "统计投影消费者心跳与延迟指标。",
+        "deduplication": "取最新采样点。",
+    },
+    "queue_depth": {
+        "label": "待处理队列",
+        "definition": "统计投影/通知/异常待处理队列长度。",
+        "source": "队列与后台任务监控。",
+        "deduplication": "取采样时点的队列长度。",
+    },
+    "service_status": {
+        "label": "服务状态",
+        "definition": "纳管服务的可用比例（1 表示全部可用）。",
+        "source": "服务健康检查监控。",
+        "deduplication": "取最近一次采样。",
+    },
+    "tracked_tools": {
+        "label": "纳管工具",
+        "definition": "当前组织范围内纳入平台登记的全部状态工具数。",
+        "source": "工具登记表。",
+        "deduplication": "按 tool_id 去重。",
+    },
+    "favorites": {
+        "label": "有效收藏",
+        "definition": "当前有效收藏状态数量。",
+        "source": "收藏状态表。",
+        "deduplication": "每人每工具一份有效状态。",
+    },
+    "reviews_given": {
+        "label": "已发评价",
+        "definition": "本人当前有效评价数量。",
+        "source": "评价表当前有效状态。",
+        "deduplication": "每人每工具一条有效评价。",
+    },
+    "active_days": {
+        "label": "活跃天数",
+        "definition": "期间内有有效人工使用事实的自然日数量（按组织时区）。",
+        "source": "USE_SUCCEEDED 事实。",
+        "deduplication": "按本地自然日去重。",
     },
 }
 

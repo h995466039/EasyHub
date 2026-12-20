@@ -314,7 +314,12 @@ def list_reviews(
     fp = pagination.fingerprint(kind="tool.reviews", tool=tool.id, person=person.id)
     window, next_cursor = pagination.paginate(rows, cursor, fp, limit)
     count, average = _rating(db, tool.id)
-    mine = toolstats.my_review(db, person.id, tool.id)
+    latest = db.scalars(
+        select(Review)
+        .where(Review.tool_id == tool.id, Review.person_id == person.id)
+        .order_by(Review.revision.desc(), Review.id.desc())
+    ).first()
+    mine = latest if latest is not None and latest.state == "ACTIVE" else None
     authors = person_map(db, {row.person_id for row in window})
     return {
         "items": [
@@ -325,6 +330,8 @@ def list_reviews(
         "total": count,
         "rating_avg": average,
         "my_review": review_payload(db, mine, settings.time_zone) if mine else None,
+        "my_review_state": latest.state if latest is not None else "NONE",
+        "my_review_etag": f'"{latest.revision}"' if latest is not None else None,
     }
 
 
@@ -527,6 +534,8 @@ def upsert_review(
     count, average = _rating(db, tool.id)
     return {
         "my_review": review_payload(db, review, settings.time_zone),
+        "my_review_state": "ACTIVE",
+        "my_review_etag": etag(review.revision),
         "review_count": count,
         "rating_avg": average,
     }
@@ -577,7 +586,13 @@ def delete_review(
             score.reverse(db, original=original, occurred_at=now)
     db.commit()
     count, average = _rating(db, tool.id)
-    return {"my_review": None, "review_count": count, "rating_avg": average}
+    return {
+        "my_review": None,
+        "my_review_state": "RETRACTED",
+        "my_review_etag": etag(review.revision),
+        "review_count": count,
+        "rating_avg": average,
+    }
 
 
 @router.post("/{tool_id}/link-opens")

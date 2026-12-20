@@ -122,5 +122,6 @@ def session_info(
         "department": {"id": department.id, "name": department.name} if department else None,
         "views": access.views_for(db, person),
         "actions": access.permission_keys_for(db, person),
+        "contexts": access.assignment_contexts(db, person),
         "server_time": iso(now_utc(), settings.time_zone),
     }

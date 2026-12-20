@@ -82,6 +82,7 @@ def core_counts(
     direction: str | None = None,
     person_id: str | None = None,
     tool_ids: set[str] | None = None,
+    version_id: str | None = None,
 ) -> dict[str, int]:
     if tool_ids is not None and not tool_ids:
         return _empty()
@@ -93,7 +94,10 @@ def core_counts(
         direction=direction,
         person_id=person_id,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
+    )
+    if version_id:
+        uses = uses.where(UsageFact.version_id == version_id)
+    uses = uses.where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
     use_row = db.execute(
         uses.with_only_columns(
             func.count(UsageFact.id),
@@ -121,7 +125,10 @@ def core_counts(
         direction=direction,
         person_id=person_id,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _DOWNLOAD)
+    )
+    if version_id:
+        downloads = downloads.where(UsageFact.version_id == version_id)
+    downloads = downloads.where(UsageFact.type == _DOWNLOAD)
     download_row = db.execute(
         downloads.with_only_columns(
             func.count(UsageFact.id),
@@ -149,6 +156,7 @@ def tool_runs(
     direction: str | None = None,
     person_id: str | None = None,
     tool_ids: set[str] | None = None,
+    version_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     if tool_ids is not None and not tool_ids:
         return {}
@@ -160,7 +168,10 @@ def tool_runs(
         direction=direction,
         person_id=person_id,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
+    )
+    if version_id:
+        q = q.where(UsageFact.version_id == version_id)
+    q = q.where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
     rows = db.execute(
         q.with_only_columns(
             UsageFact.tool_id,
@@ -183,6 +194,7 @@ def tool_active_users(
     tool_ids: set[str],
     scope_ids: set[str] | None = None,
     direction: str | None = None,
+    version_id: str | None = None,
 ) -> dict[str, int]:
     if not tool_ids:
         return {}
@@ -194,7 +206,10 @@ def tool_active_users(
         direction=direction,
         person_id=None,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
+    )
+    if version_id:
+        q = q.where(UsageFact.version_id == version_id)
+    q = q.where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
     rows = db.execute(
         q.with_only_columns(
             UsageFact.tool_id,
@@ -211,6 +226,7 @@ def tool_downloads(
     start: datetime,
     end: datetime,
     tool_ids: set[str],
+    version_id: str | None = None,
 ) -> dict[str, int]:
     if not tool_ids:
         return {}
@@ -222,7 +238,10 @@ def tool_downloads(
         direction=None,
         person_id=None,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _DOWNLOAD)
+    )
+    if version_id:
+        q = q.where(UsageFact.version_id == version_id)
+    q = q.where(UsageFact.type == _DOWNLOAD)
     rows = db.execute(
         q.with_only_columns(UsageFact.tool_id, func.count(UsageFact.id)).group_by(
             UsageFact.tool_id
@@ -262,6 +281,7 @@ def trend_counts(
     direction: str | None = None,
     person_id: str | None = None,
     tool_ids: set[str] | None = None,
+    version_id: str | None = None,
 ) -> dict[date, int]:
     if tool_ids is not None and not tool_ids:
         return {}
@@ -273,7 +293,10 @@ def trend_counts(
         direction=direction,
         person_id=person_id,
         tool_ids=tool_ids,
-    ).where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
+    )
+    if version_id:
+        q = q.where(UsageFact.version_id == version_id)
+    q = q.where(UsageFact.type == _HUMAN, UsageFact.status == "accepted")
     day = local_date_expr(db, tz).label("day")
     rows = db.execute(
         q.with_only_columns(day, func.count(UsageFact.id)).group_by(day)

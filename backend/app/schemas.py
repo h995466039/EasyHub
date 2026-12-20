@@ -23,11 +23,13 @@ class LoginRequest(StrictModel):
 
 class RoleRename(StrictModel):
     display_name: str
+    management_name: str | None = None
 
 
 class RoleCreate(StrictModel):
     code: str
     display_name: str
+    management_name: str | None = None
     permission_keys: list[str] = Field(default_factory=list)
     template_keys: list[str] = Field(default_factory=list)
 
@@ -35,6 +37,7 @@ class RoleCreate(StrictModel):
 class RoleClone(StrictModel):
     code: str
     display_name: str
+    management_name: str | None = None
 
 
 class RolePolicy(StrictModel):
@@ -264,3 +267,8 @@ class UsageEvent(StrictModel):
 
 class ReadAllRequest(StrictModel):
     through: str | None = None
+
+
+class UsageExceptionResolve(StrictModel):
+    action: Literal["accept", "reject"]
+    reason: str | None = None

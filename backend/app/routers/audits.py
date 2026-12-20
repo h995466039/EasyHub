@@ -81,7 +81,11 @@ def list_audits(
         {
             "id": row.id,
             "action": row.action,
+            "actor_id": row.actor_id,
             "actor_snapshot": row.actor_snapshot,
+            "assignment_id": row.assignment_id,
+            "scope_kind": row.scope_kind,
+            "scope_id": row.scope_id,
             "object_type": row.object_type,
             "object_id": row.object_id,
             "object_snapshot": row.object_snapshot,

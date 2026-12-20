@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ArrowUpRight, Bookmark, ChartNoAxesCombined, CodeXml, CornerDownLeft, FileText, Moon, Plus, Search, Settings2, ShieldCheck, Store, Sun, UserRound, X } from 'lucide-vue-next'
-import { apiCanCreate, apiMode, apiOrgLabel, apiOrgView, apiReviewerView, apiViewLabel, apiViews, library, menu, navigate, openDetail, publish, selectView, setApiView, toSpace, views } from './store'
+import { apiCanCreate, apiCapabilities, apiHasReview, apiMode, apiOrgLabel, apiOrgView, apiViewLabel, apiViews, hub, library, menu, modal, navigate, openDetail, publish, selectView, setApiView, toSpace, views } from './store'
+import { listTools } from './api/client'
+import { toEntry } from './api/adapters'
 import AppIcon from './AppIcon.vue'
 
 const dark=defineModel<boolean>({required:true})
@@ -9,6 +11,28 @@ const panel=ref<HTMLDialogElement>()
 const input=ref<HTMLInputElement>()
 const term=ref('')
 const cursor=ref(0)
+const apiResults=ref<Awaited<ReturnType<typeof toEntry>>[]>([])
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let searchSeq = 0
+watch(term, value => {
+  cursor.value=0
+  panel.value?.querySelector('.deck-list')?.scrollTo(0,0)
+  if (!apiMode) return
+  if (searchTimer) clearTimeout(searchTimer)
+  const queryText = value.trim()
+  if (!queryText) { apiResults.value = []; return }
+  searchTimer = setTimeout(async () => {
+    const seq = ++searchSeq
+    try {
+      const page = await listTools({ q: queryText, limit: 20 })
+      if (seq !== searchSeq) return
+      apiResults.value = (page.items || []).map(card => toEntry(card, hub.uid))
+    } catch {
+      if (seq === searchSeq) apiResults.value = []
+    }
+  }, 250)
+})
+onUnmounted(() => { if (searchTimer) clearTimeout(searchTimer) })
 const options=computed(()=>{
   const actions=[
     ...(apiMode && !apiCanCreate.value ? [] : [{name:'发布工具',icon:Plus,run:()=>publish()}]),
@@ -16,18 +40,22 @@ const options=computed(()=>{
     ...(apiMode
       ? apiViews.value.map(v=>({name:`${apiViewLabel(v)} · ${v.scope_label}`,icon:['department','organization','operations','platform','application'].includes(v.template_key)?ChartNoAxesCombined:v.template_key==='creator'?CodeXml:UserRound,run:()=>{setApiView(v);navigate('驾驶舱')}}))
       : views.value.map(v=>({name:`${v.label} · ${v.scope}`,icon:v.template==='department'?ChartNoAxesCombined:v.template==='creator'?CodeXml:UserRound,run:()=>selectView(v.id)}))),
-    ...(apiMode && apiReviewerView.value ? [{name:`审核中心 · ${apiReviewerView.value.scope_label}`,icon:ShieldCheck,run:()=>navigate('审核中心')}] : []),
-    ...(apiMode && apiOrgView.value ? [{name:`${apiOrgLabel.value} · ${apiOrgView.value.scope_label}`,icon:Settings2,run:()=>navigate('系统管理')}] : []),
+    ...(apiMode && apiHasReview.value ? [{name:'审核中心',icon:ShieldCheck,run:()=>navigate('审核中心')}] : []),
+    ...(apiMode && apiCapabilities.value.has('directory.read') && apiOrgView.value ? [{name:`${apiOrgLabel.value} · ${apiOrgView.value.scope_label}`,icon:Settings2,run:()=>navigate('系统管理')}] : []),
+    ...(apiMode && (apiCapabilities.value.has('app.metrics') || apiCapabilities.value.has('app.manage')) ? [{name:'应用管理',icon:Settings2,run:()=>{modal.value='applications'}}] : []),
+    ...(apiMode && apiCapabilities.value.has('statistics.read') ? [{name:'统计口径查询',icon:ChartNoAxesCombined,run:()=>{modal.value='statistics'}}] : []),
+    ...(apiMode && apiCapabilities.value.has('audit.read') ? [{name:'操作审计',icon:ShieldCheck,run:()=>{modal.value='audit'}}] : []),
     {name:'我的收藏',icon:Bookmark,run:()=>toSpace('我的收藏')},
     {name:'草稿箱',icon:FileText,run:()=>toSpace('草稿箱')},
     {name:dark.value?'切换浅色主题':'切换夜航主题',icon:dark.value?Sun:Moon,run:()=>dark.value=!dark.value},
   ]
   const q=term.value.trim().toLowerCase()
-  const entries=library.value.filter(e=>[e.name,e.kind,...e.tags].join(' ').toLowerCase().includes(q))
+  const entries=apiMode
+    ? (q ? apiResults.value : library.value.slice(0, 20))
+    : library.value.filter(e=>[e.name,e.kind,...e.tags].join(' ').toLowerCase().includes(q))
   return [...actions.filter(a=>a.name.toLowerCase().includes(q)).map(a=>({...a,asset:'',hint:'操作'})),
-    ...entries.map(e=>({name:e.name,asset:e.icon,hint:e.kind,icon:ArrowUpRight,run:()=>openDetail(e)}))]
+    ...entries.map(e=>({name:e.name,asset:e.icon,hint:(apiMode ? (e.api?.authorDepartment || e.kind) : e.kind),icon:ArrowUpRight,run:()=>openDetail(e)}))]
 })
-watch(term,()=>{cursor.value=0;panel.value?.querySelector('.deck-list')?.scrollTo(0,0)})
 function open(){
   if(document.querySelector('dialog[open]')) return
   menu.value='';term.value='';cursor.value=0

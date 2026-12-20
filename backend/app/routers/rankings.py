@@ -21,6 +21,7 @@ from ..models import (
 from ..serializers import brief_department, brief_domain, brief_person
 from ..services import access, catalog, metrics_sql, orgtree, pagination, toolstats
 from ..services.cache import cache_get, cache_set
+from ..serializers import person_primary_department_map
 from ..timeutil import iso, now_utc, period_bounds
 from ..constants import METRIC_DEFINITIONS
 
@@ -51,6 +52,7 @@ def get_rankings(
     to: str | None = None,
     department_id: str | None = None,
     domain_id: str | None = None,
+    direction: str | None = Query(None, pattern="^(provider|consumer)$"),
     period_mode: str = Query("current", pattern="^(current|period)$"),
     cursor: str | None = None,
     limit: int | None = 20,
@@ -69,6 +71,18 @@ def get_rankings(
             f"{entity} 不支持指标 {metric}。",
             [{"path": "metric", "message": "请选择已定义的指标"}],
         )
+    effective_direction = direction
+    if entity == "department":
+        if effective_direction is None:
+            effective_direction = (
+                "consumer" if metric in {"active_users", "coverage"} else "provider"
+            )
+        expected = "consumer" if metric in {"active_users", "coverage"} else "provider"
+        if effective_direction != expected:
+            raise invalid(
+                "该部门指标只适用于对应方向。",
+                [{"path": "direction", "message": f"{metric} 仅支持 {expected} 方向"}],
+            )
     cache_key = (
         "rankings",
         person.id,
@@ -79,6 +93,7 @@ def get_rankings(
         to,
         department_id,
         domain_id,
+        direction,
         period_mode,
         cursor,
         limit,
@@ -86,7 +101,11 @@ def get_rankings(
     cached_payload = cache_get(request.app, cache_key)
     if cached_payload is not None:
         return cached_payload
-    needs_period = period_mode == "period" or metric in EVENT_METRICS
+    needs_period = (
+        period_mode == "period"
+        or metric in EVENT_METRICS
+        or (entity == "department" and metric in {"per_capita", "coverage", "active_users"})
+    )
     try:
         start, end = period_bounds(from_, to, settings.time_zone, default_days=30)
     except ValueError as exc:
@@ -142,6 +161,7 @@ def get_rankings(
             start,
             end,
             settings,
+            tool_ids=tool_ids,
         )
 
     fp = pagination.fingerprint(
@@ -152,8 +172,10 @@ def get_rankings(
         to=to,
         department_id=department_id,
         domain_id=domain_id,
+        direction=direction,
         period_mode=period_mode,
         person=person.id,
+        assignment=assignment.id,
     )
     window, next_cursor = pagination.paginate(items, cursor, fp, limit)
     payload = {
@@ -168,6 +190,12 @@ def get_rankings(
         "as_of": iso(now_utc(), settings.time_zone),
         "rule_version": "v1",
         "data_status": "ok",
+        "direction": effective_direction,
+        "scope": {
+            "kind": assignment.scope_kind,
+            "id": assignment.scope_id,
+            "label": access.scope_label(db, assignment),
+        },
         "definition": METRIC_DEFINITIONS.get(metric),
     }
     cache_set(request.app, cache_key, payload, settings.cache_ttl_seconds)
@@ -311,13 +339,14 @@ def _rank_people(
             select(Person).where(Person.id.in_([row[0] for row in rows]))
         ).all()
     } if rows else {}
+    people_departments = person_primary_department_map(db, set(people))
     entries = []
     for person_id, value, tool_count in rows:
         if person_id not in people:
             continue
         entries.append(
             {
-                "person": brief_person(people[person_id]),
+                "person": brief_person(people[person_id], people_departments.get(person_id)),
                 "value": int(value or 0),
                 "tool_count": int(tool_count or 0),
             }
@@ -339,6 +368,8 @@ def _rank_departments(
     start,
     end,
     settings: Settings,
+    *,
+    tool_ids: set[str],
 ) -> list[dict]:
     usable = [
         row
@@ -347,7 +378,7 @@ def _rank_departments(
     ]
     if scope_ids is not None:
         usable = [row for row in usable if row.id in scope_ids]
-    if not usable:
+    if not usable or not tool_ids:
         return []
     usable_ids = {row.id for row in usable}
 
@@ -360,6 +391,7 @@ def _rank_departments(
         .where(
             ScoreEntry.org_id == person.org_id,
             ScoreEntry.department_id.in_(usable_ids),
+            ScoreEntry.tool_id.in_(tool_ids),
         )
         .group_by(ScoreEntry.department_id, ScoreEntry.person_id)
     )
@@ -376,22 +408,24 @@ def _rank_departments(
         contributors.setdefault(department_id, set()).add(person_id)
 
     users: dict[str, set[str]] = {}
+    use_stmt = (
+        select(UsageFact.consumer_dept_id, UsageFact.person_id)
+        .where(
+            UsageFact.org_id == person.org_id,
+            UsageFact.type == "USE_SUCCEEDED",
+            UsageFact.status == "accepted",
+            UsageFact.consumer_dept_id.in_(usable_ids),
+            UsageFact.tool_id.in_(tool_ids),
+            UsageFact.person_id.is_not(None),
+        )
+        .distinct()
+    )
     if start is not None and end is not None:
-        use_rows = db.execute(
-            select(UsageFact.consumer_dept_id, UsageFact.person_id)
-            .where(
-                UsageFact.org_id == person.org_id,
-                UsageFact.occurred_at >= start,
-                UsageFact.occurred_at < end,
-                UsageFact.type == "USE_SUCCEEDED",
-                UsageFact.status == "accepted",
-                UsageFact.consumer_dept_id.in_(usable_ids),
-                UsageFact.person_id.is_not(None),
-            )
-            .distinct()
-        ).all()
-        for department_id, person_id in use_rows:
-            users.setdefault(department_id, set()).add(person_id)
+        use_stmt = use_stmt.where(
+            UsageFact.occurred_at >= start, UsageFact.occurred_at < end
+        )
+    for department_id, person_id in db.execute(use_stmt).all():
+        users.setdefault(department_id, set()).add(person_id)
 
     employees: dict[str, int] = {}
     if start is not None and end is not None:
@@ -433,35 +467,30 @@ def _rank_departments(
         dept_users = users.get(department.id, set())
         contribution = contributions.get(department.id, 0)
         employee_count = employees.get(department.id, 0)
-        sample = len(dept_contributors | dept_users)
+        if metric in {"contribution", "per_capita"}:
+            # Provider-side sample is the distinct people with contribution
+            # evidence in the same period and scope; consumers never count here.
+            sample = len(dept_contributors)
+        else:
+            # Consumer-side sample is the distinct people with eligible usage.
+            sample = len(dept_users)
+        status = "ok" if sample >= settings.low_sample_threshold else "suppressed"
+        raw: float | int | None
         if metric == "contribution":
             raw = contribution
-            status = "ok" if sample >= settings.low_sample_threshold else "suppressed"
-            value = raw if status == "ok" else None
         elif metric == "per_capita":
             raw = round(contribution / employee_count, 2) if employee_count else None
-            status = (
-                "ok"
-                if sample >= settings.low_sample_threshold and raw is not None
-                else "suppressed"
-            )
-            value = raw if status == "ok" else None
         elif metric == "coverage":
             raw = (
                 round(len(dept_users) / employee_count, 4)
                 if employee_count
                 else None
             )
-            status = (
-                "ok"
-                if sample >= settings.low_sample_threshold and raw is not None
-                else "suppressed"
-            )
-            value = raw if status == "ok" else None
         else:  # active_users
             raw = len(dept_users)
-            status = "ok" if sample >= settings.low_sample_threshold else "suppressed"
-            value = raw if status == "ok" else None
+        if raw is None:
+            status = "suppressed" if sample < settings.low_sample_threshold else "not_applicable"
+        value = raw if status == "ok" else None
         entries.append(
             {
                 "department": brief_department(department),

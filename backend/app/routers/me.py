@@ -11,6 +11,7 @@ from ..constants import UPLOAD_POLICY_REVISION
 from ..deps import get_current_person, get_db, get_settings
 from ..errors import not_found
 from ..models import (
+    Approval,
     Favorite,
     Notification,
     Organization,
@@ -59,10 +60,13 @@ def get_me(
             else None
         ),
         "actions": access.permission_keys_for(db, person),
+        "contexts": access.assignment_contexts(db, person),
         "upload_policy": {
             "max_bytes": settings.max_upload_bytes,
             "extensions": list(settings.allowed_extensions),
             "policy_revision": UPLOAD_POLICY_REVISION,
+            "check_level": settings.file_check_level,
+            "file_policy_revision": settings.file_check_policy_revision,
         },
     }
 
@@ -88,7 +92,7 @@ def get_drafts(
         select(ToolVersion, Tool)
         .join(Tool, Tool.id == ToolVersion.tool_id)
         .where(
-            Tool.creator_id == person.id,
+            Tool.maintainer_id == person.id,
             ToolVersion.state.in_(("DRAFT", "RETURNED")),
         )
         .order_by(ToolVersion.updated_at.desc(), ToolVersion.id.desc())
@@ -101,10 +105,11 @@ def get_drafts(
             {
                 "tool_id": tool.id,
                 "version_id": version.id,
-                "name": tool.name,
-                "kind": tool.kind,
+                "name": version.name if version.name is not None else tool.name,
+                "kind": version.kind or tool.kind,
                 "step": version.draft_step,
                 "state": version.state,
+                "returned_reason": version.returned_reason,
                 "updated_at": iso(version.updated_at, settings.time_zone),
                 "revision": version.revision,
                 "etag": f'"{version.revision}"',
@@ -140,26 +145,76 @@ def get_my_tools(
     cards = tool_cards(db, window, person, settings.time_zone, department)
     for card, tool in zip(cards, window, strict=False):
         card["status"] = tool.status
-        pending = db.scalars(
-            select(ToolVersion)
-            .where(ToolVersion.tool_id == tool.id, ToolVersion.state == "PENDING")
-            .order_by(ToolVersion.submitted_at.desc())
-        ).first()
-        returned = db.scalars(
-            select(ToolVersion)
-            .where(ToolVersion.tool_id == tool.id, ToolVersion.state == "RETURNED")
-            .order_by(ToolVersion.updated_at.desc())
-        ).first()
+        versions = list(
+            db.scalars(
+                select(ToolVersion)
+                .where(ToolVersion.tool_id == tool.id)
+                .order_by(ToolVersion.updated_at.desc(), ToolVersion.id.desc())
+            ).all()
+        )
+        submissions = []
+        for version in versions:
+            if version.state not in {"DRAFT", "PENDING", "RETURNED", "APPROVED"}:
+                continue
+            approval = db.scalars(
+                select(Approval)
+                .where(Approval.version_id == version.id)
+                .order_by(Approval.created_at.desc(), Approval.id.desc())
+            ).first()
+            if version.state == "APPROVED" and version.id == tool.current_version_id:
+                continue
+            actions = []
+            if version.state in {"DRAFT", "RETURNED"} and tool.maintainer_id == person.id:
+                actions = ["versions.update", "versions.submit", "versions.delete"]
+            submissions.append(
+                {
+                    "id": version.id,
+                    "semver": version.semver,
+                    "name": version.name if version.name is not None else tool.name,
+                    "kind": version.kind or tool.kind,
+                    "state": version.state,
+                    "returned_reason": version.returned_reason,
+                    "approval_id": approval.id if approval else None,
+                    "approval_state": approval.state if approval else None,
+                    "submitted_at": iso(version.submitted_at, settings.time_zone),
+                    "updated_at": iso(version.updated_at, settings.time_zone),
+                    "actions": actions,
+                }
+            )
+        pending = next((row for row in submissions if row["state"] == "PENDING"), None)
+        returned = next((row for row in submissions if row["state"] == "RETURNED"), None)
+        card["submissions"] = submissions
+        if not card.get("name"):
+            preferred = next(
+                (
+                    row
+                    for row in submissions
+                    if row["state"] in {"PENDING", "RETURNED", "DRAFT"}
+                ),
+                submissions[0] if submissions else None,
+            )
+            if preferred is not None:
+                card["name"] = preferred["name"]
+                card["kind"] = preferred["kind"]
         card["pending_version"] = (
             {
-                "id": pending.id,
-                "semver": pending.semver,
-                "submitted_at": iso(pending.submitted_at, settings.time_zone),
+                "id": pending["id"],
+                "semver": pending["semver"],
+                "submitted_at": pending["submitted_at"],
+                "approval_state": pending["approval_state"],
             }
             if pending
             else None
         )
-        card["returned_reason"] = returned.returned_reason if returned else None
+        card["returned_reason"] = returned["returned_reason"] if returned else None
+        card["relations"] = [
+            label
+            for label, condition in (
+                ("creator", tool.creator_id == person.id),
+                ("maintainer", tool.maintainer_id == person.id),
+            )
+            if condition
+        ]
     return pagination.page_response(cards, next_cursor, total=len(tools))
 
 
@@ -207,16 +262,40 @@ def get_my_reviews(
     ).all()
     fp = pagination.fingerprint(kind="me.reviews", person=person.id)
     window, next_cursor = pagination.paginate(rows, cursor, fp, limit)
+    from ..models import Department, Domain
+    from ..serializers import brief_department, brief_domain, brief_person, person_primary_department_map
+
+    creator_ids = {tool.creator_id for _review, tool in window}
+    creator_rows = db.execute(
+        select(Person).where(Person.id.in_(creator_ids))
+    ).scalars().all() if creator_ids else []
+    creator_map = {row.id: row for row in creator_rows}
+    creator_depts = person_primary_department_map(db, creator_ids)
+    dept_ids = {tool.owner_dept_id for _review, tool in window}
+    depts = {
+        row.id: row
+        for row in db.scalars(select(Department).where(Department.id.in_(dept_ids))).all()
+    } if dept_ids else {}
+    domain_ids = {tool.domain_id for _review, tool in window if tool.domain_id}
+    doms = {
+        row.id: row
+        for row in db.scalars(select(Domain).where(Domain.id.in_(domain_ids))).all()
+    } if domain_ids else {}
     items = []
     for review, tool in window:
+        version = db.get(ToolVersion, review.version_id) if review.version_id else None
         items.append(
             {
                 "tool": {
                     "id": tool.id,
-                    "name": tool.name,
-                    "kind": tool.kind,
+                    "name": (version.name if version and version.name is not None else tool.name),
+                    "kind": (version.kind if version and version.kind else tool.kind),
                     "icon_key": tool.icon_key,
-                    "summary": tool.summary,
+                    "summary": (version.summary if version and version.summary is not None else tool.summary),
+                    "owner_department": brief_department(depts.get(tool.owner_dept_id)),
+                    "creator": brief_person(creator_map.get(tool.creator_id), creator_depts.get(tool.creator_id)),
+                    "domain": brief_domain(doms.get(tool.domain_id or "")),
+                    "audience_mode": tool.audience_mode,
                 },
                 "score": review.score,
                 "text": review.text,

@@ -112,12 +112,18 @@ class Membership(Base):
 
 class Role(Base):
     __tablename__ = "roles"
-    __table_args__ = (UniqueConstraint("org_id", "code", name="uq_role_code"),)
+    __table_args__ = (
+        UniqueConstraint("org_id", "code", name="uq_role_code"),
+        UniqueConstraint("org_id", "management_name", name="uq_role_management_name"),
+    )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_id("r"))
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     code: Mapped[str] = mapped_column(String(40))
+    # display_name is the flexible business title shown to people (titles such
+    # as 部长 may be shared); management_name is the unique governance name.
     display_name: Mapped[str] = mapped_column(String(40))
+    management_name: Mapped[str] = mapped_column(String(80))
     normalized_name: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(16), default="ACTIVE")  # ACTIVE | DISABLED
     revision: Mapped[int] = mapped_column(Integer, default=1)
@@ -225,6 +231,16 @@ class ToolVersion(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     returned_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Immutable declaration snapshot for this version. Draft edits only touch
+    # these columns; Tool listed projection is switched on approval.
+    kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    domain_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    icon_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    audience_revision: Mapped[int] = mapped_column(Integer, default=1)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, onupdate=now_utc)
@@ -240,6 +256,11 @@ class Artifact(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     object_ref: Mapped[str] = mapped_column(String(400))
     check_state: Mapped[str] = mapped_column(String(16), default="PENDING")
+    # BASIC = extension/size/non-empty/sha256 only; CONTENT requires a real
+    # scanner verdict. Never present BASIC as a content safety scan.
+    check_level: Mapped[str] = mapped_column(String(16), default="BASIC")
+    policy_revision: Mapped[int] = mapped_column(Integer, default=1)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     check_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by_id: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
@@ -298,6 +319,9 @@ class Transfer(Base):
     audience_department_ids: Mapped[list] = mapped_column(JSON, default=list)
     reason: Mapped[str] = mapped_column(Text, default="")
     state: Mapped[str] = mapped_column(String(24), default="PENDING_CONFIRM")
+    returned_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    returned_by_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by_id: Mapped[str] = mapped_column(String(40))
     sender_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     receiver_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -557,6 +581,7 @@ class Application(Base):
     api_key_hash: Mapped[str] = mapped_column(String(64))
     scopes: Mapped[list] = mapped_column(JSON, default=list)
     valid_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
 
 
@@ -590,6 +615,7 @@ class AppRequestLog(Base):
     app_id: Mapped[str] = mapped_column(String(40))
     method: Mapped[str] = mapped_column(String(8))
     path: Mapped[str] = mapped_column(String(400))
+    channel: Mapped[str] = mapped_column(String(16), default="REST")
     status_code: Mapped[int] = mapped_column(Integer)
     success: Mapped[bool] = mapped_column(Boolean, default=True)
     duration_ms: Mapped[int] = mapped_column(Integer)

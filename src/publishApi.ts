@@ -72,9 +72,11 @@ export function payloadFromDraft(
 ) {
   const kind = kindToApi(draft.kind)
   const domain = context.domains.find(
-    item => item.display_name === context.areaTitle || item.id === draft.area,
+    item => item.id === draft.area || item.display_name === context.areaTitle,
   )
-  let source: Record<string, unknown> | undefined
+  // Explicit null clears a previously saved source; omitted fields would keep
+  // stale values on the server.
+  let source: Record<string, unknown> | null = null
   if (draft.mode === 'url') {
     if (draft.url.trim()) source = { type: 'URL', https_url: draft.url.trim() }
   } else if (context.artifactId) {
@@ -82,23 +84,21 @@ export function payloadFromDraft(
   }
   const targetIds = draft.audience === 'SELECTED'
     ? draft.targets
-      .map(name => context.departments.find(dept => dept.name === name)?.id)
+      .map(target => context.departments.find(dept => dept.id === target || dept.name === target)?.id)
       .filter((id): id is string => Boolean(id))
     : []
   const body: Record<string, unknown> = {
     kind,
+    name: draft.name.trim(),
+    summary: draft.desc.trim(),
+    instructions: draft.instructions.trim(),
+    semver: draft.version.trim() || null,
     tags: Array.from(new Set(draft.tags.split(/[\s,，、]+/).filter(Boolean))).slice(0, 5),
     manifest: manifestToApi(draft.kind, draft.manifest),
     step: stepToApi(draft.step),
-  }
-  if (draft.name.trim()) body.name = draft.name.trim()
-  if (draft.desc.trim()) body.summary = draft.desc.trim()
-  if (draft.instructions.trim()) body.instructions = draft.instructions.trim()
-  if (draft.version.trim()) body.semver = draft.version.trim()
-  if (domain) body.domain_id = domain.id
-  if (source) body.source = source
-  if (draft.audience !== 'SELECTED' || targetIds.length) {
-    body.audience = { mode: draft.audience, department_ids: targetIds }
+    domain_id: domain?.id ?? null,
+    source,
+    audience: { mode: draft.audience, department_ids: targetIds },
   }
   return body
 }
@@ -108,13 +108,14 @@ export function draftFromVersion(
   uid: number,
   domains: ApiDomain[],
   ownDepartmentName?: string,
+  ownDepartmentId?: string,
 ): Draft {
-  const kind = kindFromApi(version.tool?.kind)
+  const kind = kindFromApi(version.kind || version.tool?.kind)
   const domainName = domains.find(item => item.id === version.domain_id)?.display_name
   const audienceMode = (version.audience?.mode || 'OWNER_ONLY') as Draft['audience']
   const targets = (version.audience?.departments || [])
-    .map(dept => dept.name)
-    .filter(name => name && name !== ownDepartmentName)
+    .map(dept => dept.id)
+    .filter(id => id && id !== ownDepartmentId && (ownDepartmentId ? true : id !== ownDepartmentName))
   const sourceType = version.source?.type || ''
   const mode: Draft['mode'] = sourceType === 'FILE' ? 'file' : 'url'
   return {
@@ -124,19 +125,19 @@ export function draftFromVersion(
     time: Date.parse(version.updated_at || '') || Date.now(),
     step: stepFromApi(version.step),
     kind,
-    name: version.name || version.tool?.name || '',
+    name: version.name ?? '',
     version: version.semver || '',
-    desc: version.summary || '',
-    instructions: version.instructions || '',
+    desc: version.summary ?? '',
+    instructions: version.instructions ?? '',
     tags: (version.tags || []).join(' '),
-    area: domainName || '综合办公',
+    area: domainName || '',
     manifest: manifestFromApi(kind, version.manifest),
     mode,
     url: sourceType === 'URL' ? (version.source?.https_url || '') : '',
     file: sourceType === 'FILE'
       ? {
           kind: 'file',
-          name: version.artifact?.filename || '已上传附件',
+          name: version.artifact?.filename || (version.source?.artifact_id ? '已上传附件' : ''),
           data: 'uploaded',
         }
       : undefined,

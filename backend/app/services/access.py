@@ -331,6 +331,59 @@ def components_for(template_key: str) -> list[str]:
     return list(TEMPLATE_COMPONENTS.get(template_key, ()))
 
 
+def effective_capabilities(assignment: Assignment, role: Role) -> list[str]:
+    keys = list(role.permission_keys or [])
+    if assignment.scope_kind != "ROOT":
+        keys = [key for key in keys if key not in GLOBAL_PERMISSIONS]
+    return keys
+
+
+def components_for_assignment(template_key: str, assignment: Assignment, role: Role) -> list[str]:
+    components = components_for(template_key)
+    capabilities = set(effective_capabilities(assignment, role))
+    if template_key == "department" and "stats.compare" not in capabilities:
+        components = [item for item in components if item != "compare"]
+    if template_key == "organization" and "stats.compare" not in capabilities:
+        components = [item for item in components if item != "department_compare"]
+    if template_key == "platform" and "audit.read" not in capabilities:
+        components = [item for item in components if item != "audit"]
+    return components
+
+
+def assignment_contexts(db: OrmSession, person: Person) -> list[dict]:
+    contexts: list[dict] = []
+    for assignment, role in _assignment_pairs(db, person):
+        contexts.append(
+            {
+                "assignment_id": assignment.id,
+                "role_id": role.id,
+                "display_name": role.display_name,
+                "management_name": role.management_name,
+                "scope_kind": assignment.scope_kind,
+                "scope_id": assignment.scope_id,
+                "scope_label": scope_label(db, assignment),
+                "include_descendants": assignment.include_descendants,
+                "capabilities": effective_capabilities(assignment, role),
+                "templates": [
+                    key
+                    for key in (role.template_keys or [])
+                    if template_allowed(role, key)
+                    and not (key in {"personal", "creator"} and assignment.scope_kind != "SELF")
+                    and not (
+                        key == "organization" and assignment.scope_kind != "ROOT"
+                    )
+                    and not (
+                        key == "department" and assignment.scope_kind == "ROOT"
+                    )
+                ],
+                "revision": assignment.revision,
+            }
+        )
+    order = {"ROOT": 0, "DEPARTMENT": 1, "SELF": 2}
+    contexts.sort(key=lambda item: (order.get(item["scope_kind"], 9), item["assignment_id"]))
+    return contexts
+
+
 def template_allowed(role: Role, template_key: str) -> bool:
     if template_key == "personal":
         return "personal" in role.template_keys
@@ -382,8 +435,8 @@ def views_for(db: OrmSession, person: Person) -> list[dict]:
                 "scope_id": assignment.scope_id,
                 "scope_label": label,
                 "include_descendants": assignment.include_descendants,
-                "components": components_for(template_key),
-                "actions": list(role.permission_keys),
+                "components": components_for_assignment(template_key, assignment, role),
+                "actions": effective_capabilities(assignment, role),
                 "etag": f'"{assignment.revision}"',
             }
             if assignment.scope_kind == "SELF":
@@ -395,7 +448,7 @@ def views_for(db: OrmSession, person: Person) -> list[dict]:
         and person_has_tools(db, person)
     ):
         assignment, role = self_assignment
-        actions = list(role.permission_keys)
+        actions = effective_capabilities(assignment, role)
         if "tool.stats.own" not in actions:
             actions.append("tool.stats.own")
         items.append(
@@ -407,7 +460,7 @@ def views_for(db: OrmSession, person: Person) -> list[dict]:
                 "scope_kind": "SELF",
                 "scope_id": person.id,
                 "scope_label": "本人",
-                "components": components_for("creator"),
+                "components": components_for_assignment("creator", assignment, role),
                 "actions": actions,
                 "etag": f'"{assignment.revision}"',
             }
@@ -595,6 +648,94 @@ def approval_scope_for_audience(
     if node is not None and root is not None and node.id == root.id:
         return "ROOT", node.id, "全组织"
     return "DEPARTMENT", node_id, node.name if node else "未命名范围"
+
+
+def _audience_dept_items(departments: list[Department], ids: set[str]) -> list[dict]:
+    rows = orgtree.index(departments)
+    items = []
+    for dept_id in ids:
+        row = rows.get(dept_id)
+        if row is None or row.status != "ACTIVE":
+            continue
+        items.append(
+            {
+                "id": row.id,
+                "name": row.name,
+                "path_label": " / ".join(orgtree.path_labels(departments, row.id)),
+            }
+        )
+    items.sort(key=lambda item: item["path_label"])
+    return items
+
+
+def audience_summary(
+    db: OrmSession,
+    mode: str,
+    owner_dept_id: str,
+    selected_ids: list[str] | None,
+    *,
+    revision: int = 1,
+    departments: list[Department] | None = None,
+) -> dict:
+    """Single source of truth for shared-reader cards, previews and details.
+
+    D1 pilot policy: readers are direct audience departments plus their
+    ancestors (upper-level inheritance). Approval scope is computed from the
+    direct audience only; inherited readers are shown explicitly so nobody
+    mistakes an ancestor's read access for an approval right or a share target.
+    """
+    owner = db.get(Department, owner_dept_id)
+    org_id = owner.org_id if owner is not None else ""
+    rows = departments if departments is not None else orgtree.all_departments(db, org_id)
+    direct_ids = audience_departments(db, mode, owner_dept_id, selected_ids, rows)
+    inherited_ids: set[str] = set()
+    for dept_id in direct_ids:
+        for ancestor in orgtree.ancestor_ids(rows, dept_id, include_self=False):
+            if ancestor not in direct_ids:
+                inherited_ids.add(ancestor)
+    index = orgtree.index(rows)
+    active_inherited = {
+        dept_id
+        for dept_id in inherited_ids
+        if dept_id in index and index[dept_id].status == "ACTIVE"
+    }
+    direct_items = _audience_dept_items(rows, direct_ids)
+    inherited_items = _audience_dept_items(rows, active_inherited)
+    scope_kind, scope_id, scope_label = approval_scope_for_audience(
+        db, org_id, owner_dept_id, mode, selected_ids
+    )
+    mode_labels = {
+        "OWNER_ONLY": "本部门直接共享",
+        "OWNER_TREE": "本部门及下级",
+        "SELECTED": "本部门及指定部门（仅所选节点）",
+        "ORG": "全组织",
+    }
+    direct_label = mode_labels.get(mode, mode)
+    if mode == "SELECTED" and direct_items:
+        direct_label = "、".join(item["name"] for item in direct_items)
+    inherited_label = (
+        "上级成员也可见：" + "、".join(item["name"] for item in inherited_items)
+        if inherited_items
+        else ""
+    )
+    selected = list(dict.fromkeys(selected_ids or []))
+    return {
+        "policy_version": "D1-inherit-v1",
+        "mode": mode,
+        "owner_department": (
+            {"id": owner.id, "name": owner.name, "path_label": " / ".join(orgtree.path_labels(rows, owner.id))}
+            if owner is not None
+            else None
+        ),
+        "direct_label": direct_label,
+        "inherited_label": inherited_label,
+        "has_inherited_readers": bool(inherited_items),
+        "selection_revision": revision,
+        "selected_ids": selected,
+        "direct_departments": direct_items,
+        "inherited_departments": inherited_items,
+        "approval_scope": {"kind": scope_kind, "id": scope_id, "label": scope_label},
+    }
 
 
 def _excluded_reviewers(db: OrmSession, approval: Approval) -> set[str]:

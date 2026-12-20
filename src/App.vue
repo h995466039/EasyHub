@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, nextTick, type Component } from 'vue'
-import { ChevronDown, Bell, Plus, Layers, Check, X, Users, Bookmark, ShieldCheck, UserRound, Medal, Building2, LogOut } from 'lucide-vue-next'
+import { ChevronDown, Bell, Plus, Layers, Check, X, Users, Bookmark, ShieldCheck, UserRound, Medal, Building2, LogOut, ArrowRightLeft } from 'lucide-vue-next'
 import { view, views, selectView } from './store'
 import Dashboard from './Dashboard.vue'
 import Administration from './Administration.vue'
@@ -12,18 +12,23 @@ import { accountRole, canAdmin, reviewer, roleName } from './store'
 import { Settings2 } from 'lucide-vue-next'
 import { domains, number } from './model'
 import { accounts, team } from './data'
-import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, apiReviewerView, apiOrgView, apiOrgLabel, apiCanCreate, apiCanRankings, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView } from './store'
+import { hub, menu, modal, notices, navigate, page, me, scope, openDetail, openHash, closeModal, switchUser, toggle, toSpace, selected, publish, message, profile, library, queue, apiMode, apiError, apiReady, apiAuthenticated, logoutApi, openNotice, markAllNotices, retryNotifications, apiReviewerView, apiOrgView, apiOrgLabel, apiCanCreate, apiCanRankings, apiViews, apiActiveView, apiViewId, apiViewLabel, setApiView, apiMe, apiUnreadCount, apiModuleErrors, loadApi, apiHasReview, restoreApi, publishDirty, apiCapabilities, apiCursors, loadMoreNotices, transferTargetId } from './store'
 import Approvals from './Approvals.vue'
 import OrgAdmin from './OrgAdmin.vue'
 import Rankings from './Rankings.vue'
 import ApiDashboard from './ApiDashboard.vue'
 import ApiLogin from './ApiLogin.vue'
+import TransferSheet from './TransferSheet.vue'
+import StatisticsPanel from './StatisticsPanel.vue'
+import AuditPanel from './AuditPanel.vue'
+import ApplicationsPanel from './ApplicationsPanel.vue'
 import Market from './Market.vue'
 import Workspace from './Workspace.vue'
 import Detail from './Detail.vue'
 import Publish from './Publish.vue'
 import AppIcon from './AppIcon.vue'
 import CommandDeck from './CommandDeck.vue'
+import { buildLabel } from './buildInfo'
 import { Moon, Sun } from 'lucide-vue-next'
 import './night.css'
 import './daylight.css'
@@ -57,7 +62,7 @@ const pages = computed<ReadonlyArray<'驾驶舱' | '工具集市' | '排行榜' 
   : apiPagesWithRankings)
 const navIcons: Record<string, Component> = { '驾驶舱': Gauge, '工具集市': Store, '排行榜': Trophy, '我的空间': UserRound }
 const works = computed(() => library.value.filter(e=>e.author===profile.value))
-const unread = computed(() => notices.value.some(n=>!n.read))
+const unread = computed(() => apiMode ? apiUnreadCount.value > 0 : notices.value.some(n=>!n.read))
 function isEditingTarget(target: EventTarget | null) {
   return target instanceof HTMLInputElement
     || target instanceof HTMLTextAreaElement
@@ -70,12 +75,18 @@ function handleKey(e: KeyboardEvent) {
     e.preventDefault(); menu.value = ''; if (market.value) market.value.focus();else deck.value?.open()
   }
 }
+function requestClose() {
+  if (modal.value === 'publish' && apiMode && publishDirty.value) {
+    if (!window.confirm('有尚未保存的修改，确定放弃并关闭吗？')) return
+  }
+  closeModal()
+}
 watch(modal, async value => {
   if (!value) return dialog.value?.close()
   await nextTick(); dialog.value?.showModal(); dialog.value?.scrollTo(0,0)
 })
 watch(apiAuthenticated, authenticated => {
-  if (apiMode && authenticated && location.hash.startsWith('#tool/')) openHash()
+  if (apiMode && authenticated && location.hash) openHash()
 }, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('hashchange',openHash); window.addEventListener('keydown',handleKey)
@@ -87,6 +98,19 @@ onUnmounted(() => {
 </script>
 <template>
   <ApiLogin v-if="apiMode && !apiAuthenticated" />
+  <main v-else-if="apiMode && apiMe && apiMe.status !== 'ACTIVE'" class="frame pending-page">
+    <section class="panel pending-card">
+      <h1>{{ apiMe.status === 'UNASSIGNED' ? '主属部门尚未分配' : '账号暂不可用' }}</h1>
+      <p class="minor" v-if="apiMe.status === 'UNASSIGNED'">
+        你的账号已登录，但当前没有生效的主属部门，暂时不能浏览集市、投稿或下载。请联系组织管理员完成分配后重新检查。
+      </p>
+      <p class="minor" v-else>当前账号已停用，请联系数据通信维护部管理员。</p>
+      <div class="row">
+        <button class="primary" type="button" @click="restoreApi()">重新检查</button>
+        <button class="secondary" type="button" @click="logoutApi()"><LogOut :size="16"/>退出登录</button>
+      </div>
+    </section>
+  </main>
   <div v-else class="app" @click="menu=''" @pointermove.passive="glow">
     <DemoBar v-if="isDemo"/>
     <header>
@@ -97,13 +121,13 @@ onUnmounted(() => {
         </button>
         <nav class="row">
           <button v-for="p in pages" :key="p" :aria-current="page===p?'page':undefined" :class="{current:page===p}" @click="navigate(p)"><component :is="navIcons[p]" :size="17"/>{{ p }}</button>
-          <button v-if="reviewer || (apiMode && apiReviewerView)" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="!apiMode && queue.length">{{ queue.length }}</sup></button>
+          <button v-if="reviewer || (apiMode && apiHasReview)" class="audit-link" :class="{current:page==='审核中心'}" @click="navigate('审核中心')">审核中心<sup v-if="!apiMode && queue.length">{{ queue.length }}</sup></button>
           <button v-if="canAdmin || (apiMode && apiOrgView)" class="admin-link" :class="{current:page==='系统管理'}" @click="navigate('系统管理')">{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
         </nav>
         <div class="row actions">
           <CommandDeck ref="deck" v-model="dark"/>
           <AreaPicker v-if="!apiMode && (page==='工具集市'||page==='排行榜')"/>
-          <div class="anchor view-anchor" v-else-if="!apiMode || page==='驾驶舱'" @click.stop>
+          <div class="anchor view-anchor" v-else @click.stop>
             <button class="row view-picker" :title="apiMode ? (apiActiveView ? `${apiViewLabel(apiActiveView)} · ${apiActiveView.scope_label}` : '驾驶舱视角') : `${roleName(view.roleId)} · ${view.scope}`" :aria-expanded="menu==='views'" aria-label="切换驾驶舱视角" @click="toggle('views')">
               <Building2 :size="17"/>
               <template v-if="apiMode && apiActiveView"><span>{{ apiActiveView.scope_label }}</span><span>{{ apiViewLabel(apiActiveView) }}</span></template>
@@ -130,8 +154,13 @@ onUnmounted(() => {
             <button class="icon-btn bell" :class="{dot:unread}" aria-label="通知" title="通知" @click="toggle('notices')"><Bell :size="21"/></button>
             <div class="popover notes" v-if="menu==='notices'">
               <div class="row"><strong>消息通知</strong><button v-if="unread" class="accent" @click="markAllNotices">全部已读</button></div>
-              <p class="minor" v-if="!notices.length">暂无新消息</p>
-              <button v-for="(n,i) in notices" :key="i" @click="openNotice(n)" :class="{unread:!n.read}">{{ n.text }}</button>
+              <div v-if="apiMode && apiModuleErrors.notifications" class="notes-error">
+                消息加载失败：{{ apiModuleErrors.notifications }}
+                <button type="button" @click="retryNotifications">重试</button>
+              </div>
+              <p class="minor" v-if="!notices.length && !(apiMode && apiModuleErrors.notifications)">暂无新消息</p>
+              <button v-for="(n,i) in notices" :key="n.id || i" @click="openNotice(n)" :class="{unread:!n.read}">{{ n.text }}</button>
+              <button v-if="apiMode && apiCursors.notices" type="button" class="load-more-link" @click="loadMoreNotices">加载更多消息</button>
             </div>
           </div>
           <div class="anchor" @click.stop>
@@ -139,32 +168,43 @@ onUnmounted(() => {
             <div class="popover usermenu" v-if="menu==='user'">
               <div><strong>{{ me.name }}</strong><p class="minor">{{ me.domain }} · {{ accountRole(hub.uid) }}</p></div>
               <button @click="toSpace('我的发布')"><UserRound/>我的发布</button>
+              <button @click="toSpace('我维护')"><ShieldCheck/>我维护</button>
+              <button @click="toSpace('交接')"><ArrowRightLeft/>交接确认</button>
               <button @click="toSpace('草稿箱')"><Layers/>草稿箱</button>
               <button @click="toSpace('我的收藏')"><Bookmark/>我的收藏</button>
-              <button v-if="reviewer || (apiMode && apiReviewerView)" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
+              <button v-if="reviewer || (apiMode && apiHasReview)" @click="navigate('审核中心')"><ShieldCheck/>审核中心</button>
               <button class="admin-menu" v-if="canAdmin || (apiMode && apiOrgView)" @click="navigate('系统管理')"><Settings2/>{{ apiMode ? apiOrgLabel : '系统管理' }}</button>
+              <template v-if="apiMode">
+                <button v-if="apiCapabilities.has('app.metrics') || apiCapabilities.has('app.manage')" @click="menu=''; modal='applications'"><Layers/>应用管理</button>
+                <button v-if="apiCapabilities.has('statistics.read')" @click="menu=''; modal='statistics'"><Gauge/>统计口径查询</button>
+                <button v-if="apiCapabilities.has('audit.read')" @click="menu=''; modal='audit'"><ShieldCheck/>操作审计</button>
+              </template>
               <button @click="modal='rules'"><Medal/>积分规则</button>
               <button class="menu-find" @click="deck?.open()"><Gauge/>快速搜索</button>
               <button v-if="!apiMode" @click="modal='switch'"><Users/>切换演示身份</button>
               <button v-else @click="logoutApi()"><LogOut/>退出登录</button>
+              <small class="build-stamp-menu">构建：{{ buildLabel() }}</small>
             </div>
           </div>
         </div>
       </div>
     </header>
     <div v-if="apiMode && apiError" class="api-banner error" role="alert">后端连接失败：{{ apiError }}。请确认 API 已启动并配置了 VITE_API_BASE_URL。</div>
+    <div v-else-if="apiMode && apiModuleErrors.views" class="api-banner error" role="alert">
+      工作权限加载失败：{{ apiModuleErrors.views }} <button type="button" @click="loadApi()">重试</button>
+    </div>
     <div v-else-if="apiMode && !apiReady" class="api-banner">正在从 Easy Hub 后端加载真实数据…</div>
     <ApiDashboard v-if="page==='驾驶舱' && apiMode"/>
     <Dashboard v-else-if="page==='驾驶舱' && !apiMode" :key="view.id"/>
     <OrgAdmin v-else-if="page==='系统管理' && apiMode && apiOrgView"/>
     <Administration v-else-if="page==='系统管理' && !apiMode && canAdmin"/>
-    <Approvals v-else-if="page==='审核中心' && apiMode && apiReviewerView"/>
+    <Approvals v-else-if="page==='审核中心' && apiMode && apiHasReview"/>
     <Market v-else-if="page==='工具集市'" ref="market"/>
     <Rankings v-else-if="page==='排行榜' && apiMode"/>
     <Workspace v-else :key="page"/>
-    <dialog ref="dialog" :class="{wide:modal==='publish'||modal==='detail'||modal==='review'}" @cancel.prevent="closeModal" @click.self="modal!=='publish' && closeModal()" aria-labelledby="dialog-name">
+    <dialog ref="dialog" :class="{wide:['publish','detail','review','transfer'].includes(modal), xwide:['applications','statistics','audit'].includes(modal)}" @cancel.prevent="requestClose" @click.self="modal!=='publish' && requestClose()" aria-labelledby="dialog-name">
       <div class="dialog-wrap" v-if="modal" :key="modal">
-        <button class="icon-btn close" aria-label="关闭窗口" @click="closeModal"><X :size="21"/></button>
+        <button class="icon-btn close" aria-label="关闭窗口" @click="requestClose"><X :size="21"/></button>
         <Publish v-if="modal==='publish'"/>
         <Detail v-else-if="(modal==='detail'||modal==='review') && selected" :item="selected" :key="selected.id"/>
         <section v-else-if="modal==='switch'">
@@ -179,6 +219,10 @@ onUnmounted(() => {
           <h3>已分享 {{ number(works.length) }} 个工具</h3>
           <button class="account row" v-for="e in works" :key="e.id" @click="openDetail(e)"><AppIcon :name="e.icon"/><strong>{{ e.name }}</strong><span class="minor">{{ e.kind }}</span></button>
         </section>
+        <TransferSheet v-else-if="modal==='transfer' && transferTargetId" :transfer-id="transferTargetId"/>
+        <StatisticsPanel v-else-if="modal==='statistics'"/>
+        <AuditPanel v-else-if="modal==='audit'"/>
+        <ApplicationsPanel v-else-if="modal==='applications'"/>
         <section class="rules" v-else>
           <h2 id="dialog-name">贡献积分规则</h2>
           <p>以当前领域内有权查看的上架工具为准。贡献者积分为其工具积分之和。</p>
@@ -194,4 +238,11 @@ onUnmounted(() => {
 <style scoped>
 .api-banner{padding:10px 24px;background:#eef7ff;color:#285b82;border-bottom:1px solid #cfe6f7;font-size:13px}
 .api-banner.error{background:#fff1ef;color:#9c3424;border-color:#f3cec7}
+.notes > button.load-more-link{justify-content:center;color:var(--orange);border-top:1px solid var(--line);border-radius:0 0 6px 6px;margin-top:4px}
+.notes-error{padding:10px 12px;margin:6px 0;border-radius:8px;background:#fff1ef;color:#9c3424;font-size:12px;line-height:1.6;display:flex;justify-content:space-between;gap:8px}
+.build-stamp-menu{display:block;padding:8px 12px 4px;color:#8a919e;font-size:10px;line-height:1.5;white-space:normal}
+.pending-page{max-width:720px;margin:56px auto;padding:0 18px}
+.pending-card{border:1px solid var(--line);border-radius:16px;background:#fff;padding:28px;display:grid;gap:16px}
+.pending-card h1{font-size:24px;margin:0}
+.pending-card .row{gap:10px}
 </style>

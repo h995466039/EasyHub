@@ -59,6 +59,10 @@ class Settings:
     )
     low_sample_threshold: int = 5
     score_rule_version: str = "v1"
+    # BASIC: extension/size/non-empty/sha256 only (never claim content scan).
+    # CONTENT: require a real content scanner; unverified uploads stay unlisted.
+    file_check_level: str = "BASIC"
+    file_check_policy_revision: int = 1
     cors_origins: tuple[str, ...] = (
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -155,6 +159,8 @@ class Settings:
             allowed_extensions=extensions,
             low_sample_threshold=_int("EASYHUB_LOW_SAMPLE_THRESHOLD", 5),
             score_rule_version=os.environ.get("EASYHUB_SCORE_RULE_VERSION", "v1"),
+            file_check_level=os.environ.get("EASYHUB_FILE_CHECK_LEVEL", "BASIC").strip().upper() or "BASIC",
+            file_check_policy_revision=_int("EASYHUB_FILE_CHECK_POLICY_REVISION", 1),
             cors_origins=cors,
             seed_on_start=_bool("EASYHUB_SEED_ON_START", not production),
             auto_create=_bool("EASYHUB_AUTO_CREATE", not production),

@@ -78,19 +78,37 @@ def test_application_grants_app_key_and_request_logs(api: Api, app):
     assert metrics["success_rate"]["value"] > 0
     assert metrics["p95_ms"]["value"] is not None
 
-    revoked = api.post(f"/grants/{grant_id}/revoke")
+    grants = api.get(f"/applications/{app_id}/grants").json()["items"]
+    original = next(row for row in grants if row["id"] == grant_id)
+    missing = api.post(f"/grants/{grant_id}/revoke")
+    assert missing.status_code == 428
+    stale = api.post(f"/grants/{grant_id}/revoke", headers={"If-Match": '"99"'})
+    assert stale.status_code == 412
+    revoked = api.post(
+        f"/grants/{grant_id}/revoke", headers={"If-Match": original["etag"]}
+    )
     assert revoked.status_code == 200, revoked.text
+    assert revoked.headers.get("ETag") == '"2"'
     for row in api.get(f"/applications/{app_id}/grants").json()["items"]:
         if row["status"] == "ACTIVE":
-            assert api.post(f"/grants/{row['id']}/revoke").status_code == 200
+            assert api.post(
+                f"/grants/{row['id']}/revoke", headers={"If-Match": row["etag"]}
+            ).status_code == 200
     empty = api.client.get(
         f"/api/v1/applications/{app_id}/tools", headers=app_headers
     )
     assert empty.status_code == 200
     assert empty.json()["items"] == []
 
-    rotated = api.post(f"/applications/{app_id}/rotate-key")
-    assert rotated.status_code == 200
+    app_before = api.get(f"/applications/{app_id}").json()
+    assert app_before["etag"] == '"1"'
+    assert api.post(f"/applications/{app_id}/rotate-key").status_code == 428
+    rotated = api.post(
+        f"/applications/{app_id}/rotate-key",
+        headers={"If-Match": app_before["etag"]},
+    )
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["revision"] == 2
     new_key = rotated.json()["api_key"]
     old = api.client.get(
         f"/api/v1/applications/{app_id}/tools", headers={"X-App-Key": key}
@@ -100,6 +118,38 @@ def test_application_grants_app_key_and_request_logs(api: Api, app):
         f"/api/v1/applications/{app_id}/tools", headers={"X-App-Key": new_key}
     )
     assert fresh.status_code == 200
+
+    app_current = api.get(f"/applications/{app_id}").json()
+    paused = api.post(
+        f"/applications/{app_id}/pause", headers={"If-Match": app_current["etag"]}
+    )
+    assert paused.status_code == 200 and paused.json()["status"] == "PAUSED"
+    assert api.post(f"/applications/{app_id}/resume").status_code == 428
+    resumed = api.post(
+        f"/applications/{app_id}/resume", headers={"If-Match": paused.json()["etag"]}
+    )
+    assert resumed.status_code == 200 and resumed.json()["status"] == "ACTIVE"
+
+    # Audit endpoint is permission-scoped: a ROOT audit reader can list the
+    # owner's application lifecycle records by object.
+    api.login("p_shen")
+    audits = api.get(
+        "/audits",
+        params={"object_type": "application", "object_id": app_id},
+        headers={"X-Assignment-Id": "a_shen_admin"},
+    )
+    assert audits.status_code == 200, audits.text
+    actions = {row["action"] for row in audits.json()["items"]}
+    assert {"application.create", "application.rotate_key", "application.pause", "application.resume"} <= actions
+    grant_audits = api.get(
+        "/audits",
+        params={"object_type": "application_grant"},
+        headers={"X-Assignment-Id": "a_shen_admin"},
+    ).json()["items"]
+    assert any(
+        row["action"] == "application.grant.revoke" and row["object_id"] == grant_id
+        for row in grant_audits
+    )
 
     api.login("p_lin")
     assert api.get(f"/applications/{app_id}").status_code == 404

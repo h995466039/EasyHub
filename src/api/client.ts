@@ -14,9 +14,19 @@ import type {
   ApiMyReview,
   ApiNotice,
   ApiPage,
+  ApiPersonRef,
+  ApiApplication,
+  ApiApplicationGrant,
+  ApiAppRequest,
+  ApiAssignment,
+  ApiAudit,
   ApiRankingResponse,
   ApiReview,
   ApiReviewMutationResult,
+  ApiRole,
+  ApiStatisticsResponse,
+  ApiTransfer,
+  ApiUsageException,
   ApiSubmitPreview,
   ApiToolCard,
   ApiToolDetail,
@@ -243,11 +253,19 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const getMe = () => request<ApiMe>('/me')
 export const getViews = () => request<ApiPage<ApiView>>('/me/views')
-export const getMyTools = () => request<ApiPage<ApiToolCard>>('/me/tools?limit=100')
-export const getFavorites = () => request<ApiPage<ApiToolCard>>('/me/favorites?limit=100')
-export const getMyReviews = () => request<ApiPage<ApiMyReview>>('/me/reviews?limit=100')
-export const getNotifications = () =>
-  request<ApiPage<ApiNotice> & { unread_count?: number }>('/me/notifications?limit=100')
+export const getMyTools = (relation: 'creator' | 'maintainer' = 'creator', cursor?: string) => {
+  const params = new URLSearchParams({ relation, limit: '100' })
+  if (cursor) params.set('cursor', cursor)
+  return request<ApiPage<ApiToolCard>>(`/me/tools?${params.toString()}`)
+}
+export const getFavorites = (cursor?: string) =>
+  request<ApiPage<ApiToolCard>>(`/me/favorites?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+export const getMyReviews = (cursor?: string) =>
+  request<ApiPage<ApiMyReview>>(`/me/reviews?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+export const getNotifications = (cursor?: string) =>
+  request<ApiPage<ApiNotice> & { unread_count?: number }>(
+    `/me/notifications?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+  )
 export const readNotification = (id: string) =>
   request<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: 'PUT' })
 export const readAllNotifications = () =>
@@ -279,9 +297,16 @@ export const listTools = (query: ToolQuery = {}) => {
 
 export const getTool = (toolId: string) => request<ApiToolDetail>(`/tools/${encodeURIComponent(toolId)}`)
 
-export const getReviews = (toolId: string) =>
-  request<ApiPage<ApiReview> & { rating_avg?: number | null; my_review?: ApiReview | null }>(
-    `/tools/${encodeURIComponent(toolId)}/reviews`,
+export const getReviews = (toolId: string, cursor?: string) =>
+  request<
+    ApiPage<ApiReview> & {
+      rating_avg?: number | null
+      my_review?: ApiReview | null
+      my_review_state?: string
+      my_review_etag?: string | null
+    }
+  >(
+    `/tools/${encodeURIComponent(toolId)}/reviews?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
   )
 
 export const setFavorite = (toolId: string, active: boolean) =>
@@ -311,10 +336,12 @@ export const removeReview = (toolId: string, etag: string) =>
 export const getDashboard = (
   templateKey: string,
   assignmentId: string,
-  options: { direction?: 'provider' | 'consumer'; days?: number; timeZone?: string } = {},
+  options: { direction?: 'provider' | 'consumer'; days?: number; timeZone?: string; appId?: string; versionId?: string } = {},
 ) => {
   const params = new URLSearchParams()
   if (options.direction) params.set('direction', options.direction)
+  if (options.appId) params.set('app_id', options.appId)
+  if (options.versionId) params.set('version_id', options.versionId)
   if (options.days) {
     const today = dateParts(new Date(), options.timeZone)
     params.set('from', shiftDate(today, -(options.days - 1)))
@@ -349,7 +376,8 @@ function shiftDate(parts: { year: number; month: number; day: number }, offset: 
 }
 
 export const listDomains = () => request<ApiPage<ApiDomain>>('/domains')
-export const getDrafts = () => request<ApiPage<ApiDraftItem>>('/me/drafts?limit=100')
+export const getDrafts = (cursor?: string) =>
+  request<ApiPage<ApiDraftItem>>(`/me/drafts?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
 export const getVersion = (versionId: string) =>
   request<ApiVersionDetail>(`/versions/${encodeURIComponent(versionId)}`)
 
@@ -405,6 +433,9 @@ export const submitVersion = (
     version_id: string
     state: string
     revision: number
+    semver?: string | null
+    submitted_at?: string
+    approval_scope?: { kind: string; id: string; label: string }
     approval?: { id: string; state: string }
   }>(`/versions/${encodeURIComponent(versionId)}/submit`, {
     method: 'POST',
@@ -431,8 +462,12 @@ export type RankingQuery = {
   entity?: 'tool' | 'person' | 'department'
   metric?: string
   period_mode?: 'current' | 'period'
+  direction?: 'provider' | 'consumer'
+  from?: string
+  to?: string
   domain_id?: string
   department_id?: string
+  cursor?: string
   limit?: number
 }
 
@@ -477,15 +512,428 @@ export const createDepartment = (
     headers: { 'X-Assignment-Id': assignmentId },
   })
 
-export const listApprovals = (assignmentId: string, state = 'OPEN') =>
-  request<ApiPage<ApiApproval> & { total?: number }>(`/approvals?state=${encodeURIComponent(state)}&limit=100`, {
+export const renameDepartment = (departmentId: string, assignmentId: string, etag: string, name: string) =>
+  request<ApiDepartment>(`/departments/${encodeURIComponent(departmentId)}`, {
+    method: 'PATCH',
+    body: { name },
+    headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+  })
+
+export const previewDepartmentMove = (departmentId: string, assignmentId: string, newParentId: string) =>
+  request<{
+    preview_id: string
+    department_id: string
+    new_parent_id: string
+    revision: number
+    expires_at: string
+    impact: Record<string, number>
+    blockers: string[]
+    can_execute: boolean
+  }>(`/departments/${encodeURIComponent(departmentId)}/move-preview`, {
+    method: 'POST',
+    body: { new_parent_id: newParentId },
     headers: { 'X-Assignment-Id': assignmentId },
   })
+
+export const moveDepartment = (
+  departmentId: string,
+  assignmentId: string,
+  etag: string,
+  body: { new_parent_id: string; preview_id: string; reason: string },
+) =>
+  request<ApiDepartment>(`/departments/${encodeURIComponent(departmentId)}/move`, {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+  })
+
+export const deactivateDepartment = (
+  departmentId: string,
+  assignmentId: string,
+  etag: string,
+  reason: string,
+) =>
+  request<{ id: string; status: string; revision: number }>(
+    `/departments/${encodeURIComponent(departmentId)}/deactivate`,
+    {
+      method: 'POST',
+      body: { reason },
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
+
+export type ApiMembershipTransferPreview = {
+  preview_id: string
+  membership_id: string
+  person?: ApiPersonRef | null
+  from_department?: ApiDepartment | null
+  to_department?: ApiDepartment | null
+  effective_at: string
+  revision: number
+  expires_at: string
+  items: { kind: 'ASSIGNMENT' | 'APPLICATION' | 'MAINTENANCE'; id: string; label: string }[]
+  pending_approvals: number
+  blockers: string[]
+  can_execute: boolean
+}
+
+export const previewMembershipTransfer = (
+  membershipId: string,
+  assignmentId: string,
+  body: { new_department_id: string; effective_at: string },
+) =>
+  request<ApiMembershipTransferPreview>(
+    `/memberships/${encodeURIComponent(membershipId)}/transfer-preview`,
+    {
+      method: 'POST',
+      body,
+      headers: { 'X-Assignment-Id': assignmentId },
+    },
+  )
+
+export const transferMembership = (
+  membershipId: string,
+  assignmentId: string,
+  etag: string,
+  body: {
+    preview_id: string
+    new_department_id: string
+    effective_at: string
+    decisions: { kind: string; id: string; action: string; recipient_id?: string }[]
+    reason: string
+  },
+) =>
+  request<{ membership?: { id: string; department?: ApiDepartment | null } }>(
+    `/memberships/${encodeURIComponent(membershipId)}/transfer`,
+    {
+      method: 'POST',
+      body,
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
+
+export const listApprovals = (assignmentId: string, state = 'OPEN', cursor?: string) =>
+  request<ApiPage<ApiApproval> & { total?: number; assignment_id?: string; scope_label?: string }>(
+    `/approvals?state=${encodeURIComponent(state)}&limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    { headers: { 'X-Assignment-Id': assignmentId } },
+  )
+
+export const suspendTool = (
+  toolId: string,
+  assignmentId: string,
+  etag: string,
+  reason: string,
+) =>
+  request<{ id: string; status: string; revision?: number }>(
+    `/tools/${encodeURIComponent(toolId)}/suspend`,
+    {
+      method: 'POST',
+      body: { reason },
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
+
+export const listTransfers = (params: { state?: string; cursor?: string; limit?: number } = {}, assignmentId?: string) => {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value))
+  }
+  const suffix = search.toString()
+  return request<ApiPage<ApiTransfer>>(`/transfers${suffix ? `?${suffix}` : ''}`, {
+    headers: assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined,
+  })
+}
+
+export const getTransfer = (transferId: string, assignmentId?: string) =>
+  request<ApiTransfer>(`/transfers/${encodeURIComponent(transferId)}`, {
+    headers: assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined,
+  })
+
+export const confirmTransfer = (transferId: string, etag: string, assignmentId?: string) =>
+  request<{
+    id: string
+    state: string
+    sender_confirmed: boolean
+    receiver_confirmed: boolean
+    approval?: { approval_id: string; state: string } | null
+    etag?: string
+  }>(`/transfers/${encodeURIComponent(transferId)}/confirm`, {
+    method: 'POST',
+    body: {},
+    headers: { 'If-Match': etag, ...(assignmentId ? { 'X-Assignment-Id': assignmentId } : {}) },
+  })
+
+export const createTransfer = (
+  toolId: string,
+  assignmentId: string,
+  body: {
+    new_department_id: string
+    new_maintainer_id: string
+    audience?: { mode: string; department_ids?: string[] }
+    reason: string
+  },
+) =>
+  request<ApiTransfer>(`/tools/${encodeURIComponent(toolId)}/transfers`, {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const listAudits = (
+  assignmentId: string,
+  filters: {
+    object_type?: string
+    object_id?: string
+    action?: string
+    from?: string
+    to?: string
+    cursor?: string
+    limit?: number
+  } = {},
+) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value))
+  }
+  const suffix = params.toString()
+  return request<ApiPage<ApiAudit> & { total?: number }>(`/audits${suffix ? `?${suffix}` : ''}`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+}
+
+export const listUsageExceptions = (
+  assignmentId: string,
+  state = 'pending_review',
+  cursor?: string,
+) =>
+  request<ApiPage<ApiUsageException> & { total?: number }>(
+    `/usage-exceptions?state=${encodeURIComponent(state)}&limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    { headers: { 'X-Assignment-Id': assignmentId } },
+  )
+
+export const resolveUsageException = (
+  factId: string,
+  assignmentId: string,
+  body: { action: 'accept' | 'reject'; reason?: string },
+) =>
+  request<ApiUsageException>(`/usage-exceptions/${encodeURIComponent(factId)}/resolve`, {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const getStatistics = (
+  assignmentId: string,
+  query: {
+    metric: string
+    direction?: string
+    from?: string
+    to?: string
+    group_by?: string
+    department_id?: string
+    tool_id?: string
+    version_id?: string
+    domain_id?: string
+  },
+) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value))
+  }
+  return request<ApiStatisticsResponse>(`/statistics?${params.toString()}`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+}
+
+function appHeaders(assignmentId?: string): Record<string, string> | undefined {
+  return assignmentId ? { 'X-Assignment-Id': assignmentId } : undefined
+}
+
+export const listApplications = (assignmentId?: string) =>
+  request<ApiPage<ApiApplication>>('/applications', { headers: appHeaders(assignmentId) })
+export const createApplication = (
+  body: { name: string; purpose?: string; department_id?: string },
+  assignmentId?: string,
+) =>
+  request<ApiApplication>('/applications', {
+    method: 'POST',
+    body,
+    headers: appHeaders(assignmentId),
+  })
+export const rotateApplicationKey = (appId: string, etag: string, assignmentId?: string) =>
+  request<{ id: string; api_key: string; revision: number; etag: string }>(
+    `/applications/${encodeURIComponent(appId)}/rotate-key`,
+    {
+      method: 'POST',
+      body: {},
+      headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
+    },
+  )
+export const pauseApplication = (appId: string, etag: string, assignmentId?: string) =>
+  request<ApiApplication>(`/applications/${encodeURIComponent(appId)}/pause`, {
+    method: 'POST',
+    body: {},
+    headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
+  })
+export const resumeApplication = (appId: string, etag: string, assignmentId?: string) =>
+  request<ApiApplication>(`/applications/${encodeURIComponent(appId)}/resume`, {
+    method: 'POST',
+    body: {},
+    headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
+  })
+export const listApplicationGrants = (appId: string, assignmentId?: string) =>
+  request<{ items: ApiApplicationGrant[]; total: number }>(
+    `/applications/${encodeURIComponent(appId)}/grants`,
+    { headers: appHeaders(assignmentId) },
+  )
+export const createApplicationGrant = (
+  appId: string,
+  body: { scopes: string[]; audience?: { mode: string; department_ids?: string[] }; valid_to?: string },
+  assignmentId?: string,
+) =>
+  request<ApiApplicationGrant>(`/applications/${encodeURIComponent(appId)}/grants`, {
+    method: 'POST',
+    body,
+    headers: appHeaders(assignmentId),
+  })
+export const revokeApplicationGrant = (grantId: string, etag: string, assignmentId?: string) =>
+  request<ApiApplicationGrant>(`/grants/${encodeURIComponent(grantId)}/revoke`, {
+    method: 'POST',
+    body: {},
+    headers: { 'If-Match': etag, ...(appHeaders(assignmentId) || {}) },
+  })
+export const listApplicationRequests = (appId: string, cursor?: string, assignmentId?: string) =>
+  request<ApiPage<ApiAppRequest>>(
+    `/applications/${encodeURIComponent(appId)}/requests?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    { headers: appHeaders(assignmentId) },
+  )
 
 export const getApproval = (approvalId: string, assignmentId: string) =>
   request<ApiApprovalDetail>(`/approvals/${encodeURIComponent(approvalId)}`, {
     headers: { 'X-Assignment-Id': assignmentId },
   })
+
+export const listRoles = (assignmentId: string) =>
+  request<ApiPage<ApiRole>>('/roles', {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const getRoleRenameImpact = (roleId: string, assignmentId: string) =>
+  request<{
+    id: string
+    display_name: string
+    management_name?: string
+    revision: number
+    affected_assignments: number
+    affected_departments: number
+    etag: string
+  }>(`/roles/${encodeURIComponent(roleId)}/rename-impact`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const renameRole = (
+  roleId: string,
+  assignmentId: string,
+  etag: string,
+  displayName: string,
+) =>
+  request<{
+    id: string
+    display_name: string
+    management_name?: string
+    revision: number
+    affected_assignments: number
+    affected_departments: number
+  }>(`/roles/${encodeURIComponent(roleId)}/display-name`, {
+    method: 'PATCH',
+    body: { display_name: displayName },
+    headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+  })
+
+export const createRole = (
+  assignmentId: string,
+  body: { code: string; display_name: string; management_name?: string; permission_keys?: string[]; template_keys?: string[] },
+) =>
+  request<ApiRole>('/roles', {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const cloneRole = (
+  roleId: string,
+  assignmentId: string,
+  body: { code: string; display_name: string; management_name?: string },
+) =>
+  request<ApiRole>(`/roles/${encodeURIComponent(roleId)}/clone`, {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const disableRole = (roleId: string, assignmentId: string, etag: string) =>
+  request<{ id: string; status: string; revision: number; etag?: string }>(
+    `/roles/${encodeURIComponent(roleId)}/disable`,
+    {
+      method: 'POST',
+      body: {},
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
+
+export const updateRolePolicy = (
+  roleId: string,
+  assignmentId: string,
+  etag: string,
+  body: { permission_keys: string[]; template_keys: string[] },
+) =>
+  request<ApiRole>(`/roles/${encodeURIComponent(roleId)}/policy`, {
+    method: 'PUT',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+  })
+
+export const listAssignments = (
+  assignmentId: string,
+  filters: { person_id?: string; role_id?: string; department_id?: string; status?: string } = {},
+) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value)
+  }
+  const suffix = params.toString()
+  return request<ApiPage<ApiAssignment>>(`/assignments${suffix ? `?${suffix}` : ''}`, {
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+}
+
+export const createAssignment = (
+  assignmentId: string,
+  body: {
+    person_id: string
+    role_id: string
+    scope_kind: 'SELF' | 'DEPARTMENT' | 'ROOT'
+    scope_id: string
+    include_descendants?: boolean
+    valid_from?: string
+    valid_to?: string
+  },
+) =>
+  request<ApiAssignment>('/assignments', {
+    method: 'POST',
+    body,
+    headers: { 'X-Assignment-Id': assignmentId },
+  })
+
+export const revokeAssignment = (targetId: string, assignmentId: string, etag: string) =>
+  request<{ id: string; status: string; etag?: string }>(
+    `/assignments/${encodeURIComponent(targetId)}/revoke`,
+    {
+      method: 'POST',
+      body: {},
+      headers: { 'X-Assignment-Id': assignmentId, 'If-Match': etag },
+    },
+  )
 
 export const decideApproval = (
   approvalId: string,

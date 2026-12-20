@@ -15,7 +15,16 @@ from ..config import Settings
 from ..constants import METRIC_DEFINITIONS
 from ..deps import get_current_person, get_db, get_settings
 from ..errors import ApiError, invalid
-from ..models import Department, Domain, Membership, Person, Review, Tool, ToolVersion
+from ..models import (
+    Department,
+    Domain,
+    Membership,
+    Person,
+    Review,
+    ScoreEntry,
+    Tool,
+    ToolVersion,
+)
 from ..serializers import brief_department
 from ..services import access, metrics, metrics_sql, orgtree, score
 from ..services.cache import cache_get, cache_set
@@ -47,6 +56,7 @@ def _measure(
     end,
     metric: str,
     tool_ids: set[str] | None = None,
+    version_id: str | None = None,
     settings: Settings,
 ) -> dict:
     core = metrics_sql.core_counts(
@@ -57,6 +67,7 @@ def _measure(
         scope_ids=scope_ids,
         direction=direction,
         tool_ids=tool_ids,
+        version_id=version_id,
     )
     employees = metrics_sql.employee_count(
         db, org_id=org_id, scope_ids=scope_ids, start=start, end=end
@@ -71,7 +82,76 @@ def _measure(
     }
 
     if metric in {"app_requests", "success_rate", "p95_ms"}:
-        result.update(data_status="not_connected", reason="尚未接入应用请求日志")
+        import math
+
+        from ..models import AppRequestLog, Application
+
+        if direction != "consumer":
+            result.update(
+                data_status="not_applicable",
+                reason="应用指标仅适用于消费方向",
+            )
+            return result
+        # Application metrics use all registered applications in the
+        # organization and their request logs.
+        app_ids = {
+            row.id
+            for row in db.scalars(
+                select(Application).where(Application.org_id == org_id)
+            ).all()
+        }
+        logs = list(
+            db.scalars(
+                select(AppRequestLog).where(
+                    AppRequestLog.org_id == org_id,
+                    AppRequestLog.app_id.in_(app_ids),
+                    AppRequestLog.created_at >= start,
+                    AppRequestLog.created_at < end,
+                )
+            ).all()
+        ) if app_ids else []
+        if not app_ids:
+            result.update(
+                data_status="not_connected",
+                reason="当前组织尚未登记接入应用",
+            )
+            return result
+        total = len(logs)
+        if metric == "app_requests":
+            result.update(
+                numerator=total,
+                value=total,
+                sample_size=total,
+                reason="期间没有应用请求" if total == 0 else None,
+            )
+        elif metric == "success_rate":
+            if total == 0:
+                result.update(
+                    sample_size=0,
+                    reason="无样本：期间没有应用请求",
+                )
+            else:
+                successes = sum(1 for row in logs if row.success)
+                result.update(
+                    numerator=successes,
+                    denominator=total,
+                    value=round(successes / total, 4),
+                    sample_size=total,
+                )
+        else:
+            if total == 0:
+                result.update(
+                    sample_size=0,
+                    reason="无样本：期间没有应用请求",
+                )
+            else:
+                ordered = sorted(row.duration_ms for row in logs)
+                index = max(0, min(total - 1, math.ceil(0.95 * total) - 1))
+                result.update(
+                    numerator=ordered[index],
+                    value=ordered[index],
+                    sample_size=total,
+                )
         return result
     if metric == "effective_runs":
         result.update(
@@ -89,25 +169,31 @@ def _measure(
             numerator=core["adopted_tools"], value=core["adopted_tools"], sample_size=core["active_users"]
         )
     elif metric == "coverage":
-        result.update(
-            numerator=core["active_users"],
-            denominator=employees,
-            value=(round(core["active_users"] / employees, 4) if employees else None),
-            sample_size=core["active_users"],
-            data_status="ok" if employees else "not_connected",
-            reason=None if employees else "期间范围内没有有效在职人员",
-        )
+        if direction != "consumer":
+            result.update(data_status="not_applicable", reason="仅消费方向统计应用覆盖率")
+        else:
+            result.update(
+                numerator=core["active_users"],
+                denominator=employees,
+                value=(round(core["active_users"] / employees, 4) if employees else None),
+                sample_size=core["active_users"],
+                data_status="ok",
+                reason=None if employees else "分母为零：期间范围内没有有效在职人员",
+            )
     elif metric == "cross_dept_rate":
-        result.update(
-            numerator=core["cross_dept_runs"],
-            denominator=core["total_runs"],
-            value=(
-                round(core["cross_dept_runs"] / core["total_runs"], 4)
-                if core["total_runs"]
-                else None
-            ),
-            sample_size=core["active_users"],
-        )
+        if direction != "provider":
+            result.update(data_status="not_applicable", reason="仅提供方向统计跨部门复用率")
+        else:
+            result.update(
+                numerator=core["cross_dept_runs"],
+                denominator=core["total_runs"],
+                value=(
+                    round(core["cross_dept_runs"] / core["total_runs"], 4)
+                    if core["total_runs"]
+                    else None
+                ),
+                sample_size=core["active_users"],
+            )
     elif metric in {"review_count", "rating_avg"}:
         if tool_ids is not None:
             tool_set = tool_ids
@@ -165,22 +251,54 @@ def _measure(
                 )
     elif metric == "contribution":
         if direction != "provider":
-            result.update(data_status="not_applicable", reason="内部应用方向不统计贡献分")
+            result.update(
+                data_status="not_applicable",
+                reason="内部应用方向不统计贡献分",
+            )
         else:
             total = metrics_sql.score_total(
                 db, org_id=org_id, start=start, end=end, department_ids=scope_ids, tool_ids=tool_ids
             )
-            result.update(numerator=total, value=total, sample_size=core["active_users"])
+            contributor_stmt = select(func.count(func.distinct(ScoreEntry.person_id))).where(
+                ScoreEntry.org_id == org_id,
+                ScoreEntry.occurred_at >= start,
+                ScoreEntry.occurred_at < end,
+                ScoreEntry.department_id.in_(scope_ids),
+            )
+            if tool_ids is not None:
+                contributor_stmt = contributor_stmt.where(ScoreEntry.tool_id.in_(tool_ids))
+            contributors = int(db.scalar(contributor_stmt) or 0) if scope_ids else 0
+            result.update(
+                numerator=total,
+                value=total,
+                sample_size=contributors,
+            )
     elif metric == "per_capita":
-        total = metrics_sql.score_total(
-            db, org_id=org_id, start=start, end=end, department_ids=scope_ids, tool_ids=tool_ids
-        )
-        result.update(
-            numerator=total,
-            denominator=employees,
-            value=(round(total / employees, 2) if employees else None),
-            sample_size=core["active_users"],
-        )
+        if direction != "provider":
+            result.update(
+                data_status="not_applicable",
+                reason="内部应用方向不统计人均贡献",
+            )
+        else:
+            total = metrics_sql.score_total(
+                db, org_id=org_id, start=start, end=end, department_ids=scope_ids, tool_ids=tool_ids
+            )
+            contributor_stmt = select(func.count(func.distinct(ScoreEntry.person_id))).where(
+                ScoreEntry.org_id == org_id,
+                ScoreEntry.occurred_at >= start,
+                ScoreEntry.occurred_at < end,
+                ScoreEntry.department_id.in_(scope_ids),
+            )
+            if tool_ids is not None:
+                contributor_stmt = contributor_stmt.where(ScoreEntry.tool_id.in_(tool_ids))
+            contributors = int(db.scalar(contributor_stmt) or 0) if scope_ids else 0
+            result.update(
+                numerator=total,
+                denominator=employees,
+                value=(round(total / employees, 2) if employees else None),
+                sample_size=contributors,
+                reason=None if employees else "分母为零：期间范围内没有有效在职人员",
+            )
     elif metric == "downloads":
         result.update(
             numerator=core["downloads"], value=core["downloads"], sample_size=core["downloaders"]
@@ -261,6 +379,7 @@ def get_statistics(
         }
     if tool_id:
         tool_filter = ({tool_id} if tool_filter is None else tool_filter & {tool_id})
+    version_filter_id: str | None = None
     if version_id:
         version = db.get(ToolVersion, version_id)
         if version is None:
@@ -268,6 +387,7 @@ def get_statistics(
         if tool_filter is not None and version.tool_id not in tool_filter:
             raise invalid("版本与工具筛选不一致。")
         tool_filter = {version.tool_id}
+        version_filter_id = version.id
 
     cache_key = (
         "statistics",
@@ -296,6 +416,7 @@ def get_statistics(
         end=end,
         metric=metric,
         tool_ids=tool_filter,
+        version_id=version_filter_id,
         settings=settings,
     )
     rows = []
@@ -315,6 +436,7 @@ def get_statistics(
                     end=end,
                     metric=metric,
                     tool_ids=tool_filter,
+                    version_id=version_filter_id,
                     settings=settings,
                 )
                 rows.append({"department": brief_department(department), **measured})
@@ -347,6 +469,7 @@ def get_statistics(
                     end=end,
                     metric=metric,
                     tool_ids=ids,
+                    version_id=version_filter_id,
                     settings=settings,
                 )
                 rows.append(
@@ -378,6 +501,7 @@ def get_statistics(
                     end=end,
                     metric=metric,
                     tool_ids={tool.id},
+                    version_id=version_filter_id,
                     settings=settings,
                 )
                 rows.append(
@@ -403,6 +527,7 @@ def get_statistics(
                     end=day_end,
                     metric=metric,
                     tool_ids=tool_filter,
+                    version_id=version_filter_id,
                     settings=settings,
                 )
                 rows.append({"date": cursor.isoformat(), **measured})

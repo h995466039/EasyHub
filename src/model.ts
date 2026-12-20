@@ -29,8 +29,19 @@ export type ApiEntryMeta = {
   actions?: string[]
   reviewCount?: number
   myReviewEtag?: string
+  myReviewState?: string
+  reviewsCursor?: string | null
   returnedReason?: string
   pendingVersion?: boolean
+  pendingApprovalState?: string
+  audienceSummary?: import('./api/types').ApiAudienceSummary
+  downloads?: number
+  downloaders?: number
+  linkOpens?: number
+  submissions?: import('./api/types').ApiToolCard['submissions']
+  relations?: string[]
+  authorDepartment?: string
+  checkSummary?: import('./api/types').ApiCheckSummary
 }
 export type DraftApiMeta = {
   toolId: string
@@ -50,11 +61,22 @@ export type Entry = {
   reviews: Review[]; users: number[]; savers: number[];
   api?: ApiEntryMeta
 }
-export type Notice = { id?: string; uid: number; text: string; read: boolean; entry: string; createdAt?: string }
+export type Notice = {
+  id?: string
+  uid: number
+  text: string
+  read: boolean
+  entry: string
+  targetType?: string
+  targetId?: string
+  state?: string
+  createdAt?: string
+}
 export type Draft = {
   id:string; uid:number; targetId?:string; time:number; step:number; kind:Kind; name:string; version:string;
   desc:string; instructions:string; tags:string; area:Area; manifest:Manifest;
   mode:'url'|'file'; url:string; file?:Extract<FileSource,{kind:'file'}>; audience:Audience; targets:Domain[];
+  reason?: string;
   api?: DraftApiMeta
 }
 export type Hub = { uid: number; entries: Entry[]; notices: Notice[]; drafts?:Draft[]; org?:Organization; catalog?:AreaItem[]; redirects?:Record<string,string> }
@@ -82,6 +104,11 @@ export function recipients(e:Distribution):Domain[] {
 export function visibility(e:Distribution) {
   if (audienceOf(e)==='ORG') return '全组织'
   const apiEntry = 'api' in e ? (e as Entry).api : undefined
+  const summary = apiEntry?.audienceSummary
+  if (summary) {
+    const direct = summary.direct_label || '限定共享'
+    return summary.inherited_label ? `${direct}；${summary.inherited_label}` : direct
+  }
   if (apiEntry && audienceOf(e)==='OWNER_TREE') return `${e.domain}及下级`
   if (apiEntry && Array.isArray(e.targets) && e.targets.length) return e.targets.join('、')
   return recipients(e).join('、')
@@ -106,7 +133,7 @@ export function canReview(e: Entry, uid: number) {
   const required=reviewScope(e)
   return assignmentsFor(uid,'release.review').some(a=>a.scope==='全组织' || a.scope===required)
 }
-export function uses(e: Entry) { return e.api ? e.base.uses : e.base.uses + e.users.length }
+export function uses(e: Entry) { return e.api ? (e.api.downloads ?? e.base.uses) : e.base.uses + e.users.length }
 export function saves(e: Entry) { return e.api ? e.base.saves : e.base.saves + e.savers.length }
 export function votes(e: Entry) { return e.api ? e.base.votes : e.base.votes + e.reviews.length }
 export function score(e: Entry) {

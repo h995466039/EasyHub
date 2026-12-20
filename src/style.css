@@ -34,6 +34,7 @@ nav button{display:flex;align-items:center;gap:6px}nav button svg{transition:tra
 @media(min-width:1331px) and (max-width:1430px){.topbar:has(.admin-link){gap:30px}.topbar:has(.admin-link) nav{gap:24px}}
 @media(max-width:400px){.account:has(.account-role){gap:7px}.account>span.account-role:not(.app-icon){max-width:38%;font-size:12px}}
 dialog.wide{width:min(94%,670px)}
+dialog.xwide{width:min(96%,1040px)}
 .dialog-wrap:has(.publication){padding:0}
 .view-picker{gap:7px;white-space:nowrap;font-size:13px;font-weight:550;max-width:245px}
 .view-picker span{overflow:hidden;text-overflow:ellipsis}.view-picker span+span{padding-left:8px;border-left:1px solid #dce0e5}

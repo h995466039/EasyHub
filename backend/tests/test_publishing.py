@@ -243,14 +243,27 @@ def test_transfer_requires_both_confirmations_and_review(api):
     assert transfer["state"] == "PENDING_CONFIRM"
 
     api.login("p_lin")
-    sender = api.post(f"/transfers/{transfer['id']}/confirm")
-    assert sender.status_code == 200
+    assert api.post(f"/transfers/{transfer['id']}/confirm").status_code == 428
+    sender = api.post(
+        f"/transfers/{transfer['id']}/confirm",
+        headers={"If-Match": transfer["etag"]},
+    )
+    assert sender.status_code == 200, sender.text
     assert sender.json()["sender_confirmed"] is True
     assert sender.json()["receiver_confirmed"] is False
+    assert sender.json()["etag"] == '"2"'
 
     api.login("p_sun")
-    receiver = api.post(f"/transfers/{transfer['id']}/confirm")
-    assert receiver.status_code == 200
+    stale = api.post(
+        f"/transfers/{transfer['id']}/confirm",
+        headers={"If-Match": transfer["etag"]},
+    )
+    assert stale.status_code == 412
+    receiver = api.post(
+        f"/transfers/{transfer['id']}/confirm",
+        headers={"If-Match": sender.json()["etag"]},
+    )
+    assert receiver.status_code == 200, receiver.text
     assert receiver.json()["sender_confirmed"] is True
     assert receiver.json()["receiver_confirmed"] is True
     assert receiver.json()["state"] == "PENDING_APPROVAL"

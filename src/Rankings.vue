@@ -3,16 +3,19 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Award, Building2, LoaderCircle, RefreshCw, Star, UserRound } from 'lucide-vue-next'
 import { getRankings } from './api/client'
 import type { ApiRankingEntry, ApiRankingResponse } from './api/types'
-import { apiRankingsView } from './store'
+import { apiActiveView, apiDomainList, apiRankingsView, openHash, rankingsDomainId, rankingsEntity, rankingsMetric, savePrefs } from './store'
 
 type Entity = 'tool' | 'person' | 'department'
 
-const entity = ref<Entity>('tool')
-const metric = ref('contribution')
+const entity = ref<Entity>(rankingsEntity.value || 'tool')
+const metric = ref(rankingsMetric.value || 'contribution')
 const periodMode = ref<'current' | 'period'>('current')
 const items = ref<ApiRankingEntry[]>([])
 const payload = ref<ApiRankingResponse | null>(null)
+const nextCursor = ref<string | null>(null)
+const totalCount = ref<number | null>(null)
 const loading = ref(false)
+const loadingMore = ref(false)
 const error = ref('')
 let loadSequence = 0
 
@@ -56,6 +59,14 @@ const supportsPeriod = computed(() =>
 const alwaysPeriod = computed(() =>
   ['downloads', 'active_users', 'coverage', 'per_capita'].includes(metric.value),
 )
+const effectiveDirection = computed<'provider' | 'consumer'>(() =>
+  ['coverage', 'active_users'].includes(metric.value) ? 'consumer' : 'provider',
+)
+const assignmentId = computed(() => {
+  const active = apiActiveView.value
+  if (active?.actions?.includes('rankings.read')) return active.assignment_id
+  return apiRankingsView.value?.assignment_id || ''
+})
 
 function formatWithZone(value: string, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) {
   const date = new Date(value)
@@ -131,29 +142,50 @@ function itemSubtitle(item: ApiRankingEntry) {
   return parts.join(' · ')
 }
 
-async function load() {
+async function load(reset = true) {
   const sequence = ++loadSequence
-  loading.value = true
+  if (reset) {
+    loading.value = true
+    nextCursor.value = null
+    totalCount.value = null
+  } else {
+    loadingMore.value = true
+  }
   error.value = ''
-  items.value = []
-  payload.value = null
   try {
     const response = await getRankings({
       entity: entity.value,
       metric: metric.value,
       period_mode: alwaysPeriod.value ? 'period' : supportsPeriod.value ? periodMode.value : 'current',
+      ...(entity.value === 'department' ? { direction: effectiveDirection.value } : {}),
+      ...(rankingsDomainId.value ? { domain_id: rankingsDomainId.value } : {}),
+      cursor: reset ? undefined : nextCursor.value || undefined,
       limit: 50,
-    }, apiRankingsView.value?.assignment_id)
+    }, assignmentId.value || undefined)
     if (sequence !== loadSequence) return
-    payload.value = response
-    items.value = response.items || []
+    if (reset) {
+      payload.value = response
+      items.value = response.items || []
+    } else {
+      items.value = [...items.value, ...(response.items || [])]
+      if (payload.value && response.total !== undefined) payload.value = { ...payload.value, total: response.total }
+    }
+    nextCursor.value = response.next_cursor || null
+    totalCount.value = typeof response.total === 'number' ? response.total : null
   } catch (err) {
     if (sequence !== loadSequence) return
     error.value = err instanceof Error ? err.message : '排行榜加载失败'
-    items.value = []
   } finally {
-    if (sequence === loadSequence) loading.value = false
+    if (sequence === loadSequence) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+async function loadMore() {
+  if (!nextCursor.value || loadingMore.value) return
+  await load(false)
 }
 
 function selectEntity(next: Entity) {
@@ -163,8 +195,29 @@ function selectEntity(next: Entity) {
   periodMode.value = 'current'
 }
 
-onMounted(load)
-watch([entity, metric, periodMode], load)
+async function openRow(item: ApiRankingEntry) {
+  if (entity.value === 'tool' && item.tool?.id) {
+    location.hash = `#tool/${encodeURIComponent(item.tool.id)}`
+    await openHash()
+  }
+}
+
+onMounted(() => { void load(true) })
+watch([entity, metric, periodMode, assignmentId, rankingsDomainId], () => {
+  rankingsEntity.value = entity.value
+  rankingsMetric.value = metric.value
+  savePrefs()
+  void load(true)
+})
+watch([rankingsEntity, rankingsMetric], ([nextEntity, nextMetric]) => {
+  if (nextEntity && nextEntity !== entity.value) {
+    entity.value = nextEntity
+    return
+  }
+  if (nextMetric && metricOptions[nextEntity || entity.value].some(option => option.value === nextMetric)) {
+    metric.value = nextMetric
+  }
+})
 </script>
 
 <template>
@@ -173,7 +226,7 @@ watch([entity, metric, periodMode], load)
       <h1>排行榜</h1>
       <span v-if="payload?.from && payload?.to" class="minor">统计期：{{ formatDay(payload.from, payload.time_zone) }} 至 {{ formatPeriodEnd(payload.to, payload.time_zone) }}</span>
       <span v-if="payload?.as_of" class="minor">数据截至 {{ formatDate(payload.as_of, payload.time_zone) }}</span>
-      <button class="row refresh" type="button" :disabled="loading" @click="load">
+      <button class="row refresh" type="button" :disabled="loading" @click="load(true)">
         <RefreshCw :size="16" :class="{ spin: loading }"/>刷新
       </button>
     </div>
@@ -195,22 +248,35 @@ watch([entity, metric, periodMode], load)
       </select>
       <select v-if="supportsPeriod" v-model="periodMode" aria-label="统计周期">
         <option value="current">当前累计</option>
-        <option value="period">近 30 天</option>
+        <option value="period">近 30 天本期净增</option>
+      </select>
+      <select v-model="rankingsDomainId" aria-label="业务领域筛选">
+        <option value="">全部领域</option>
+        <option v-for="domain in apiDomainList" :key="domain.id" :value="domain.id">{{ domain.display_name }}</option>
       </select>
     </div>
 
     <p v-if="definitionText" class="definition minor">
       {{ currentMetricLabel }}：{{ definitionText }}
+      <template v-if="payload?.rule_version"> · 规则 {{ payload.rule_version }}</template>
+      <template v-if="payload?.direction"> · {{ payload.direction === 'provider' ? '提供方' : '消费方' }}口径</template>
     </p>
 
     <div v-if="error" class="error-banner" role="alert">
-      {{ error }} <button type="button" @click="load">重试</button>
+      {{ error }} <button type="button" @click="load(true)">重试</button>
     </div>
 
-    <div v-if="loading && !items.length" class="empty"><LoaderCircle class="spin" :size="20"/>正在加载排行榜…</div>
+    <div v-if="loading && !items.length && !error" class="empty"><LoaderCircle class="spin" :size="20"/>正在加载排行榜…</div>
 
     <template v-else>
-      <div v-for="item in items" :key="`${entity}-${item.rank}-${itemTitle(item)}`" class="row record">
+      <button
+        v-for="item in items"
+        :key="`${entity}-${item.rank ?? 'x'}-${itemTitle(item)}-${item.tool?.id || item.person?.id || item.department?.id || ''}`"
+        type="button"
+        class="row record"
+        :class="{ clickable: entity === 'tool' }"
+        @click="openRow(item)"
+      >
         <span class="rank" :class="{ top: (item.rank || 99) <= 3 }">{{ item.rank ?? '—' }}</span>
         <span class="entity-icon">
           <Award v-if="entity === 'tool'" :size="18"/>
@@ -225,10 +291,15 @@ watch([entity, metric, periodMode], load)
           <Star :size="14"/>{{ item.review_count }} 条评价
         </span>
         <b>{{ formatValue(item) }}</b>
-      </div>
-      <div v-if="!items.length" class="empty">
+      </button>
+      <div v-if="!items.length && !error" class="empty">
         <Award :size="22"/>
         <p>暂无符合条件的排行数据</p>
+      </div>
+      <div v-if="nextCursor" class="load-more-wrap">
+        <button type="button" class="secondary" :disabled="loadingMore" @click="loadMore">
+          <LoaderCircle v-if="loadingMore" class="spin" :size="15"/>{{ loadingMore ? '正在加载…' : '加载更多' }}
+        </button>
       </div>
     </template>
   </main>
@@ -241,8 +312,9 @@ watch([entity, metric, periodMode], load)
 .toolbar{gap:10px;flex-wrap:wrap;margin-bottom:12px}.tabs{gap:6px}.tabs button{padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:#5a6474;cursor:pointer}
 .tabs button.current{background:#fff4ec;border-color:#f3c7ac;color:var(--orange);font-weight:600}
 .toolbar select{height:34px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:#fff;color:#3f4a5a;font-size:13px}
-.definition{margin:0 0 14px;color:var(--muted);line-height:1.7}
-.record{padding:17px 14px;width:100%;gap:16px;border-bottom:1px solid var(--line);text-align:left;color:#646b79;align-items:center}
+.definition{margin:0 0 14px;color:var(--muted);line-height:1.7}.count-line{margin:0 0 10px}.load-more-wrap{display:flex;justify-content:center;padding:16px 0}
+.record{padding:17px 14px;width:100%;gap:16px;border-bottom:1px solid var(--line);text-align:left;color:#646b79;align-items:center;background:transparent}
+.record.clickable{cursor:pointer}.record.clickable:hover{background:#fafafa}
 .rank{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#f3f5f8;color:#667080;font-weight:700;font-size:13px;flex:none}
 .rank.top{background:#fff1e5;color:#d96325}
 .entity-icon{width:36px;height:36px;border-radius:10px;background:#f7f8fa;display:grid;place-items:center;color:var(--orange);flex:none}

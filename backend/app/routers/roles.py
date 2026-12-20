@@ -67,6 +67,7 @@ def _role_payload(db: OrmSession, role: Role, tz: str) -> dict:
         "id": role.id,
         "code": role.code,
         "display_name": role.display_name,
+        "management_name": role.management_name,
         "status": role.status,
         "revision": role.revision,
         "permission_keys": list(role.permission_keys or []),
@@ -82,6 +83,16 @@ def _normalized_taken(db: OrmSession, role: Role, name: str) -> bool:
     key = normalize_key(name)
     for row in db.scalars(select(Role).where(Role.org_id == role.org_id)).all():
         if row.id != role.id and row.normalized_name == key:
+            return True
+    return False
+
+
+def _management_taken(db: OrmSession, org_id: str, name: str, exclude_id: str | None = None) -> bool:
+    key = normalize_key(name)
+    for row in db.scalars(select(Role).where(Role.org_id == org_id)).all():
+        if exclude_id and row.id == exclude_id:
+            continue
+        if normalize_key(row.management_name or "") == key:
             return True
     return False
 
@@ -192,8 +203,18 @@ def rename_role(
             "该角色名称已被使用（停用角色也参与比较）。",
             [{"path": "display_name", "message": "请使用不同的名称"}],
         )
-    before = role.display_name
+    new_management = role.management_name
+    if payload.management_name is not None:
+        new_management = validate_role_name(payload.management_name)
+        if _management_taken(db, role.org_id, new_management, exclude_id=role.id):
+            raise conflict(
+                "ROLE_NAME_TAKEN",
+                "该角色管理名称已被使用（停用角色也参与比较）。",
+                [{"path": "management_name", "message": "请使用不同的管理名称"}],
+            )
+    before = {"display_name": role.display_name, "management_name": role.management_name}
     role.display_name = name
+    role.management_name = new_management
     role.normalized_name = normalize_key(name)
     role.revision += 1
     role.updated_at = now_utc()
@@ -205,8 +226,8 @@ def rename_role(
         object_type="role",
         object_id=role.id,
         object_snapshot={"code": role.code},
-        before={"display_name": before},
-        after={"display_name": name},
+        before=before,
+        after={"display_name": name, "management_name": new_management},
         request_id=request.state.request_id,
     )
     db.commit()
@@ -215,6 +236,7 @@ def rename_role(
     return {
         "id": role.id,
         "display_name": role.display_name,
+        "management_name": role.management_name,
         "revision": role.revision,
         "affected_assignments": assignments,
         "affected_departments": departments,
@@ -245,13 +267,21 @@ def create_role(
         select(Role).where(Role.org_id == person.org_id, Role.code == code)
     ).first():
         raise conflict("ROLE_CODE_TAKEN", "角色编码已被使用。")
-    probe = Role(org_id=person.org_id, normalized_name="")
+    probe = Role(org_id=person.org_id, normalized_name="", management_name="")
     if _normalized_taken(db, probe, name):
         raise conflict("ROLE_NAME_TAKEN", "该角色名称已被使用。")
+    management_name = validate_role_name(payload.management_name or name)
+    if _management_taken(db, person.org_id, management_name):
+        raise conflict(
+            "ROLE_NAME_TAKEN",
+            "该角色管理名称已被使用。",
+            [{"path": "management_name", "message": "请使用不同的管理名称"}],
+        )
     role = Role(
         org_id=person.org_id,
         code=code,
         display_name=name,
+        management_name=management_name,
         normalized_name=normalize_key(name),
         permission_keys=list(dict.fromkeys(payload.permission_keys)),
         template_keys=list(dict.fromkeys(payload.template_keys)),
@@ -296,13 +326,21 @@ def clone_role(
         select(Role).where(Role.org_id == person.org_id, Role.code == code)
     ).first():
         raise conflict("ROLE_CODE_TAKEN", "角色编码已被使用。")
-    probe = Role(org_id=person.org_id, normalized_name="")
+    probe = Role(org_id=person.org_id, normalized_name="", management_name="")
     if _normalized_taken(db, probe, name):
         raise conflict("ROLE_NAME_TAKEN", "该角色名称已被使用。")
+    management_name = validate_role_name(payload.management_name or name)
+    if _management_taken(db, person.org_id, management_name):
+        raise conflict(
+            "ROLE_NAME_TAKEN",
+            "该角色管理名称已被使用。",
+            [{"path": "management_name", "message": "请使用不同的管理名称"}],
+        )
     role = Role(
         org_id=person.org_id,
         code=code,
         display_name=name,
+        management_name=management_name,
         normalized_name=normalize_key(name),
         permission_keys=list(source.permission_keys or []),
         template_keys=list(source.template_keys or []),

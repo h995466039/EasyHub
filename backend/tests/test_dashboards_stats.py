@@ -59,7 +59,9 @@ def test_department_dashboard_directions(api):
     ).json()
     provider_metrics = {item["key"]: item for item in provider["metrics"]}
     assert provider_metrics["effective_runs"]["value"] == 0
-    assert provider_metrics["coverage"]["value"] == 0.0
+    # Coverage is a consumer-side ratio; provider direction marks it not applicable.
+    assert provider_metrics["coverage"]["value"] is None
+    assert provider_metrics["coverage"]["data_status"] == "not_applicable"
 
 
 def test_organization_operations_and_platform(api):
@@ -70,11 +72,11 @@ def test_organization_operations_and_platform(api):
     assert organization["scope"]["kind"] == "ROOT"
     compare_rows = organization["department_compare"]
     assert len(compare_rows) == 3
-    assert any(row["data_status"] == "suppressed" for row in compare_rows)
+    # Provider-side sample is the number of distinct contributors, not users.
+    # The seed fixture has 4 contributors in 路由器维护部 (below threshold 5).
     dev_row = next(row for row in compare_rows if row["department"]["id"] == "dep_dev")
-    assert dev_row["data_status"] == "ok"
-    assert dev_row["sample_size"] >= 5
-    assert dev_row["effective_runs"] is not None
+    assert dev_row["data_status"] == "suppressed"
+    assert dev_row["sample_size"] is None
     assert organization["metrics"][0]["value"] >= 5
 
     api.login("p_xu")
@@ -90,7 +92,11 @@ def test_organization_operations_and_platform(api):
         "/dashboards/platform", headers={"X-Assignment-Id": "a_zhao_platform"}
     )
     assert platform.status_code == 200
-    assert platform.json()["metrics"][0]["data_status"] == "ok"
+    platform_metrics = {row["key"]: row for row in platform.json()["metrics"]}
+    assert platform_metrics["stats_delay_minutes"]["data_status"] == "not_connected"
+    assert platform_metrics["service_status"]["data_status"] == "not_connected"
+    assert platform_metrics["service_status"]["value"] is None
+    assert platform_metrics["tracked_tools"]["value"] > 0
 
 
 def test_rankings_rating_ties_and_suppression(api):

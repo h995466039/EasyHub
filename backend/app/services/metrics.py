@@ -233,7 +233,11 @@ def score_day_map(
 def tool_domain_mix(
     db: OrmSession, tools: list[Tool], used_tool_ids: set[str]
 ) -> list[dict]:
-    selected = [tool for tool in tools if not used_tool_ids or tool.id in used_tool_ids]
+    # Fixed object: tools with at least one effective use in the period.
+    # An empty usage set yields an empty distribution, never the whole stock.
+    if not used_tool_ids:
+        return []
+    selected = [tool for tool in tools if tool.id in used_tool_ids]
     if not selected:
         return []
     from ..models import Domain
@@ -248,18 +252,30 @@ def tool_domain_mix(
             select(Domain).where(Domain.id.in_([key for key in counts if key != "__none__"]))
         ).all()
     }
-    total = sum(counts.values()) or 1
+    total = sum(counts.values())
     result = []
+    domain_entries = []
     for domain_id, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         if domain_id == "__none__":
             continue
         domain = domains.get(domain_id)
-        result.append(
+        domain_entries.append(
             {
                 "domain_id": domain_id,
                 "display_name": domain.display_name if domain else "未分类",
                 "tool_count": count,
-                "ratio": round(count / total, 4),
+                "ratio": round(count / total, 4) if total else 0,
+            }
+        )
+    result.extend(domain_entries)
+    if "__none__" in counts:
+        count = counts["__none__"]
+        result.append(
+            {
+                "domain_id": None,
+                "display_name": "未分类",
+                "tool_count": count,
+                "ratio": round(count / total, 4) if total else 0,
             }
         )
     return result

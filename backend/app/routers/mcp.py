@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
@@ -147,6 +148,9 @@ def _call(
     settings: Settings,
     request: Request,
 ) -> dict:
+    if name in {"search_tools", "get_tool_detail", "list_tool_versions"}:
+        if not access.permission_assignments(db, person, "tools.read"):
+            raise ApiError(403, "FORBIDDEN", "当前身份没有工具读取权限。")
     if name == "search_tools":
         department = access.primary_department(db, person)
         tools = catalog.visible_listed(db, person, department)
@@ -317,10 +321,31 @@ def _call(
     raise ApiError(404, "MCP_UNKNOWN_TOOL", "未知的 MCP 工具。")
 
 
+def _business_error(response: Response, request_id, message: str, code: str) -> JSONResponse:
+    response.headers["X-MCP-Business-Error"] = "1"
+    return JSONResponse(
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": _error(message, code),
+        },
+        headers={"X-MCP-Business-Error": "1"},
+    )
+
+
+def _protocol_error(response: Response, request_id, code: int, message: str) -> JSONResponse:
+    response.headers["X-MCP-Business-Error"] = "1"
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}},
+        headers={"X-MCP-Business-Error": "1"},
+    )
+
+
 @router.post("/mcp")
 def mcp_endpoint(
     payload: dict,
     request: Request,
+    response: Response,
     db: OrmSession = Depends(get_db),
     person: Person | None = Depends(get_optional_person),
     settings: Settings = Depends(get_settings),
@@ -344,62 +369,75 @@ def mcp_endpoint(
     if method == "ping":
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if method == "tools/list":
+        if person is None:
+            return _business_error(
+                response, request_id, "请先通过企业身份登录。", "UNAUTHENTICATED"
+            )
+        capabilities = set(access.permission_keys_for(db, person))
+        required = {
+            "search_tools": "tools.read",
+            "get_tool_detail": "tools.read",
+            "list_tool_versions": "tools.read",
+            "get_download_link": "tools.download",
+            "list_departments": "departments.read",
+            "get_rankings": "rankings.read",
+            "get_statistics": "statistics.read",
+        }
+        visible_tools = []
+        for name, meta in TOOL_SCHEMAS.items():
+            permission = required.get(name)
+            if permission == "departments.read":
+                allowed = bool(capabilities & {"departments.read", "directory.read"})
+            elif permission:
+                allowed = permission in capabilities
+            else:
+                allowed = True
+            if not allowed:
+                continue
+            visible_tools.append(
+                {"name": name, "description": meta["description"], "inputSchema": meta["inputSchema"]}
+            )
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "result": {
-                "tools": [
-                    {"name": name, "description": meta["description"], "inputSchema": meta["inputSchema"]}
-                    for name, meta in TOOL_SCHEMAS.items()
-                ]
-            },
+            "result": {"tools": visible_tools},
         }
     if method != "tools/call":
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": -32601, "message": "Method not found"},
-        }
+        return _protocol_error(response, request_id, -32601, "Method not found")
     if person is None:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": _error("请先通过企业身份登录。", "UNAUTHENTICATED"),
-        }
+        return _business_error(
+            response, request_id, "请先通过企业身份登录。", "UNAUTHENTICATED"
+        )
     name = params.get("name")
     arguments = params.get("arguments") or {}
     schema = TOOL_SCHEMAS.get(name or "")
     if schema is None:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": _error("未知的 MCP 工具。", "MCP_UNKNOWN_TOOL"),
-        }
+        return _business_error(
+            response, request_id, "未知的 MCP 工具。", "MCP_UNKNOWN_TOOL"
+        )
     allowed = set(schema["inputSchema"].get("properties", {}))
     unknown = set(arguments) - allowed
     if unknown:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": _error(f"不支持的参数：{', '.join(sorted(unknown))}", "INVALID_ARGUMENTS"),
-        }
+        return _business_error(
+            response,
+            request_id,
+            f"不支持的参数：{', '.join(sorted(unknown))}",
+            "INVALID_ARGUMENTS",
+        )
     missing = [
         key
         for key in schema["inputSchema"].get("required", [])
         if key not in arguments
     ]
     if missing:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": _error(f"缺少参数：{', '.join(missing)}", "INVALID_ARGUMENTS"),
-        }
+        return _business_error(
+            response,
+            request_id,
+            f"缺少参数：{', '.join(missing)}",
+            "INVALID_ARGUMENTS",
+        )
     try:
         data = _call(name, arguments, db, person, settings, request)
     except ApiError as exc:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": _error(exc.message, exc.code),
-        }
+        return _business_error(response, request_id, exc.message, exc.code)
     return {"jsonrpc": "2.0", "id": request_id, "result": _result(data)}

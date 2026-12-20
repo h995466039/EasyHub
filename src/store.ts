@@ -9,7 +9,7 @@ import { applyOrg, initialOrg, planChange, type OrgChange } from './organization
 import type { Draft, Area } from './model'
 import { canReview, contributors, isVisible, type Entry, type Hub, type Kind, type Sort } from './model'
 import { apiMode, devPerson } from './api/config'
-import { deleteVersion, ensureSession, getDrafts, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getVersion, getViews, listDomains, listTools, loginUsername, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
+import { deleteVersion, createVersion, ensureSession, getDrafts, getFavorites, getMe, getMyReviews, getMyTools, getNotifications, getReviews, getTool, getVersion, getViews, listDomains, listTools, loginUsername, logoutSession, readAllNotifications, readNotification, setFavorite } from './api/client'
 import { applyDetail, applyReviews, syncPerson, toEntry, toEntryFromBrief, toNotice } from './api/adapters'
 import { removeReview, upsertReview } from './api/client'
 import { draftFromVersion, kindFromApi, stepFromApi } from './publishApi'
@@ -56,13 +56,65 @@ function savedApiViewKey() {
   try { return localStorage.getItem(apiViewStorageKey) || '' } catch { return '' }
 }
 export const apiViews = ref<import('./api/types').ApiView[]>([])
-export const apiViewKey = ref(savedApiViewKey())
+export const apiViewKey = ref('')
+export const apiModuleErrors = reactive<Record<string, string>>({})
+export const apiUnreadCount = ref(0)
+export const pendingApprovalId = ref('')
+export const pendingVersionId = ref('')
+export const apiCursors = reactive<Record<string, string | null>>({
+  mine: null,
+  maintained: null,
+  favorites: null,
+  reviews: null,
+  drafts: null,
+  notices: null,
+})
+export const apiPrefsKey = (personId: string) =>
+  `easyhub:api-pref:v1:${import.meta.env.MODE}:${personId}`
+function readPlan() {
+  const personId = apiMe.value?.id
+  if (!personId) return null
+  try {
+    const raw = localStorage.getItem(apiPrefsKey(personId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {
+      viewId?: string
+      page?: string
+      space?: string
+      ranking?: string
+    }
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+export function savePrefs() {
+  if (!apiMode) return
+  const personId = apiMe.value?.id
+  if (!personId) return
+  try {
+    localStorage.setItem(
+      apiPrefsKey(personId),
+      JSON.stringify({
+        viewId: apiViewKey.value,
+        page: page.value,
+        space: space.value,
+        ranking: ranking.value,
+      }),
+    )
+  } catch {
+    /* Session-only preference. */
+  }
+}
 export const apiActiveView = computed(() => {
   const views = apiViews.value
-  return views.find(item => `${item.assignment_id}:${item.template_key}` === apiViewKey.value)
+  const saved = apiViewKey.value
+  return (
+    views.find(item => `${item.assignment_id}:${item.template_key}` === saved)
     || views.find(item => item.template_key === 'personal')
     || views[0]
     || null
+  )
 })
 export function apiViewId(view: import('./api/types').ApiView) {
   return `${view.assignment_id}:${view.template_key}`
@@ -71,8 +123,27 @@ export function setApiView(view: import('./api/types').ApiView | string) {
   const key = typeof view === 'string' ? view : apiViewId(view)
   if (!apiViews.value.some(item => apiViewId(item) === key)) return
   apiViewKey.value = key
-  try { localStorage.setItem(apiViewStorageKey, key) } catch { /* Session-only preference. */ }
+  savePrefs()
 }
+export const apiCapabilities = computed(() => {
+  const caps = new Set<string>()
+  for (const context of apiMe.value?.contexts || []) {
+    for (const key of context.capabilities || []) caps.add(key)
+  }
+  for (const view of apiViews.value) {
+    for (const key of view.actions || []) caps.add(key)
+  }
+  return caps
+})
+export const apiReviewContexts = computed(() =>
+  (apiMe.value?.contexts || []).filter(context =>
+    (context.capabilities || []).includes('release.review'),
+  ),
+)
+export const apiHasReview = computed(
+  () => apiReviewContexts.value.length > 0
+    || apiViews.value.some(view => view.actions?.includes('release.review')),
+)
 export const apiTemplateLabels: Record<string, string> = {
   personal: '个人驾驶舱',
   creator: '个人运营驾驶舱',
@@ -86,29 +157,92 @@ export function apiViewLabel(view: import('./api/types').ApiView) {
   return apiTemplateLabels[view.template_key] || view.display_name
 }
 export const apiDraftItems = ref<ApiDraftItem[]>([])
+export const apiDomainList = ref<import('./api/types').ApiDomain[]>([])
 export const apiMe = ref<import('./api/types').ApiMe | null>(null)
 export const apiCanCreate = computed(() =>
-  apiViews.value.some(view => view.actions?.includes('tools.create')),
+  apiCapabilities.value.has('tools.create'),
 )
 export const apiReviewerView = computed(() =>
-  apiViews.value.find(view => view.actions?.includes('release.review')) || null,
+  apiViews.value.find(view => view.actions?.includes('release.review'))
+    || (apiReviewContexts.value[0]
+      ? {
+          assignment_id: apiReviewContexts.value[0].assignment_id,
+          role_id: apiReviewContexts.value[0].role_id,
+          display_name: apiReviewContexts.value[0].display_name,
+          template_key: '',
+          scope_kind: apiReviewContexts.value[0].scope_kind,
+          scope_id: apiReviewContexts.value[0].scope_id,
+          scope_label: apiReviewContexts.value[0].scope_label,
+          actions: apiReviewContexts.value[0].capabilities,
+        }
+      : null),
 )
-export const apiRankingsView = computed(() =>
-  apiViews.value.find(view => view.actions?.includes('rankings.read')) || null,
-)
+export const apiRankingsView = computed(() => {
+  const active = apiActiveView.value
+  if (active?.actions?.includes('rankings.read')) return active
+  const view = apiViews.value.find(item => item.actions?.includes('rankings.read'))
+  if (view) return view
+  const context = apiMe.value?.contexts?.find(item => item.capabilities.includes('rankings.read'))
+  return context
+    ? {
+        assignment_id: context.assignment_id,
+        role_id: context.role_id,
+        display_name: context.display_name,
+        template_key: '',
+        scope_kind: context.scope_kind,
+        scope_id: context.scope_id,
+        scope_label: context.scope_label,
+        actions: context.capabilities,
+      }
+    : null
+})
 export const apiCanRankings = computed(() => Boolean(apiRankingsView.value))
-export const apiOrgManagementView = computed(() =>
-  apiViews.value.find(
+export const apiOrgManagementView = computed(() => {
+  const active = apiActiveView.value
+  if (active?.actions?.includes('departments.manage')) {
+    return active
+  }
+  return apiViews.value.find(
     view => view.template_key !== 'personal' && view.actions?.includes('departments.manage'),
-  ) || null,
-)
-export const apiOrgView = computed(() =>
-  apiOrgManagementView.value
+  ) || (apiMe.value?.contexts || [])
+    .filter(ctx => ctx.capabilities.includes('departments.manage'))
+    .map(ctx => ({
+      assignment_id: ctx.assignment_id,
+      role_id: ctx.role_id,
+      display_name: ctx.display_name,
+      template_key: '',
+      scope_kind: ctx.scope_kind,
+      scope_id: ctx.scope_id,
+      scope_label: ctx.scope_label,
+      include_descendants: ctx.include_descendants,
+      actions: ctx.capabilities,
+    }))[0]
+    || null
+})
+export const apiOrgView = computed(() => {
+  const active = apiActiveView.value
+  if (active && (active.actions?.includes('directory.read') || active.actions?.includes('departments.read'))) {
+    return active
+  }
+  return apiOrgManagementView.value
     || apiViews.value.find(
-      view => view.template_key !== 'personal' && view.actions?.includes('directory.read'),
+      view => view.template_key !== 'personal' && (view.actions?.includes('directory.read') || view.actions?.includes('departments.read')),
     )
-    || null,
-)
+    || (apiMe.value?.contexts || [])
+      .filter(ctx => ctx.capabilities.includes('directory.read') || ctx.capabilities.includes('departments.read'))
+      .map(ctx => ({
+        assignment_id: ctx.assignment_id,
+        role_id: ctx.role_id,
+        display_name: ctx.display_name,
+        template_key: '',
+        scope_kind: ctx.scope_kind,
+        scope_id: ctx.scope_id,
+        scope_label: ctx.scope_label,
+        include_descendants: ctx.include_descendants,
+        actions: ctx.capabilities,
+      }))[0]
+    || null
+})
 export const apiOrgCanManage = computed(() =>
   Boolean(apiOrgManagementView.value),
 )
@@ -191,15 +325,22 @@ export async function logoutApi(): Promise<void> {
     hub.notices = []
     apiViews.value = []
     apiDraftItems.value = []
+    apiDomainList.value = []
     apiMe.value = null
     apiRole.value = ''
     apiPersonName.value = ''
+    apiUnreadCount.value = 0
+    pendingApprovalId.value = ''
+    pendingVersionId.value = ''
+    transferTargetId.value = ''
+    publishDirty.value = false
+    for (const key of Object.keys(apiCursors)) apiCursors[key] = null
     detailCache.clear()
     hub.catalog = undefined
     closeModal()
     profile.value = 0
     showRatings.value = false
-    page.value = '工具集市'
+    page.value = '驾驶舱'
     space.value = '我的发布'
     ranking.value = '贡献者榜'
     resetFilters()
@@ -210,59 +351,131 @@ export async function logoutApi(): Promise<void> {
 export async function loadApi(requestGeneration = authGeneration): Promise<boolean> {
   if (!apiMode) return true
   if (requestGeneration !== authGeneration) return false
+  const firstLoad = !apiAuthenticated.value
   apiReady.value = false
   apiError.value = ''
+  for (const key of Object.keys(apiModuleErrors)) delete apiModuleErrors[key]
   try {
+    // Identity is the only blocking dependency; all business modules load
+    // independently so a notification/approval outage never ejects the user.
     const person = await getMe()
     if (requestGeneration !== authGeneration) return false
     apiMe.value = person
     apiPersonName.value = person.display_name
     hub.uid = syncPerson(person)
-    const views = await getViews()
+
+    const safe = async <T,>(name: string, task: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        const value = await task()
+        if (requestGeneration !== authGeneration) return fallback
+        delete apiModuleErrors[name]
+        return value
+      } catch (error) {
+        if (requestGeneration === authGeneration) {
+          apiModuleErrors[name] = error instanceof Error ? error.message : '加载失败'
+        }
+        return fallback
+      }
+    }
+
+    let views = { items: [] as import('./api/types').ApiView[] }
+    try {
+      views = await getViews()
+    } catch (error) {
+      apiModuleErrors.views = error instanceof Error ? error.message : '工作权限加载失败'
+    }
     if (requestGeneration !== authGeneration) return false
-    apiViews.value = views.items
-    if ((page.value === '审核中心' && !apiReviewerView.value)
-      || (page.value === '系统管理' && !apiOrgView.value)
-      || (page.value === '排行榜' && !apiRankingsView.value)) {
-      page.value = '工具集市'
+    apiViews.value = views.items || []
+
+    const plan = readPlan()
+    const savedKey = plan?.viewId || apiViewKey.value
+    const savedView = apiViews.value.find(item => apiViewId(item) === savedKey)
+    const preferredView =
+      savedView
+      || apiViews.value.find(item => item.template_key === 'personal')
+      || apiViews.value[0]
+    if (preferredView) setApiView(preferredView)
+    apiRole.value = preferredView?.display_name || '员工'
+
+    const allowedPages = new Set(['驾驶舱', '工具集市', '我的空间'])
+    if (apiViews.value.some(view => view.actions?.includes('rankings.read')) || (person.contexts || []).some(ctx => ctx.capabilities.includes('rankings.read'))) {
+      allowedPages.add('排行榜')
+    }
+    if ((person.contexts || []).some(ctx => ctx.capabilities.includes('release.review'))) {
+      allowedPages.add('审核中心')
+    }
+    if ((person.contexts || []).some(ctx => ctx.capabilities.includes('directory.read') || ctx.capabilities.includes('departments.read'))) {
+      allowedPages.add('系统管理')
+    }
+    if (firstLoad) {
+      if (plan?.page && allowedPages.has(plan.page)) {
+        page.value = plan.page as typeof page.value
+        if (plan.space === '我的发布' || plan.space === '草稿箱' || plan.space === '我的收藏' || plan.space === '我的评价') {
+          space.value = plan.space
+        }
+        if (plan.ranking === '贡献者榜' || plan.ranking === '工具榜') {
+          ranking.value = plan.ranking
+        }
+      } else if (!location.hash.startsWith('#tool/')) {
+        page.value = '驾驶舱'
+      }
+    }
+    if (!allowedPages.has(page.value)) {
+      page.value = '驾驶舱'
       closeModal()
     }
-    if (!views.items.some(item => apiViewId(item) === apiViewKey.value)) {
-      const order = ['organization', 'department', 'operations', 'platform', 'application', 'creator', 'personal']
-      const preferred = [...views.items].sort(
-        (a, b) => order.indexOf(a.template_key) - order.indexOf(b.template_key),
-      )[0] || views.items[0]
-      if (preferred) setApiView(preferred)
-    }
-    const rolePriority: Record<string, number> = {
-      organization: 0, department: 0, platform: 1, application: 2, operations: 3, creator: 4, personal: 5,
-    }
-    const primaryView = [...views.items].sort(
-      (a, b) => (rolePriority[a.template_key] ?? 9) - (rolePriority[b.template_key] ?? 9),
-    )[0]
-    apiRole.value = primaryView?.display_name || '员工'
-    const [result, myTools, favorites, myReviews, notifications, draftPage, domainPage] = await Promise.all([
-      listTools({ limit: 100 }),
-      getMyTools(),
-      getFavorites(),
-      getMyReviews(),
-      getNotifications(),
-      getDrafts(),
-      listDomains(),
+
+    const [result, myToolsCreator, myToolsMaintainer, favorites, myReviews, notifications, draftPage, domainPage] = await Promise.all([
+      safe('tools', () => listTools({ limit: 100 }), { items: [], next_cursor: null }),
+      safe('myToolsCreator', () => getMyTools('creator'), { items: [], next_cursor: null }),
+      safe('myToolsMaintainer', () => getMyTools('maintainer'), { items: [], next_cursor: null }),
+      safe('favorites', () => getFavorites(), { items: [], next_cursor: null }),
+      safe('myReviews', () => getMyReviews(), { items: [], next_cursor: null }),
+      safe('notifications', () => getNotifications(), { items: [], next_cursor: null, unread_count: 0 }),
+      safe('drafts', () => getDrafts(), { items: [], next_cursor: null }),
+      safe('domains', () => listDomains(), { items: [], next_cursor: null }),
     ])
     if (requestGeneration !== authGeneration) return false
+    apiDomainList.value = domainPage.items || []
     hub.catalog = (domainPage.items || []).map(domain => ({
       id: domain.display_name,
       title: domain.display_name,
       icon: 0,
     }))
     apiDraftItems.value = draftPage.items || []
+    apiCursors.mine = myToolsCreator.next_cursor || null
+    apiCursors.maintained = myToolsMaintainer.next_cursor || null
+    apiCursors.favorites = favorites.next_cursor || null
+    apiCursors.reviews = myReviews.next_cursor || null
+    apiCursors.drafts = draftPage.next_cursor || null
+    apiCursors.notices = notifications.next_cursor || null
     const byId = new Map<string, Entry>()
     for (const card of result.items) byId.set(card.id, toEntry(card, hub.uid))
-    for (const card of myTools.items) {
-      // Unsubmitted drafts live in 草稿箱; returned/pending tools stay in 我的发布.
-      if (card.status === 'DRAFT' && !card.pending_version && !card.returned_reason) continue
-      byId.set(card.id, toEntry(card, hub.uid))
+    const myMerged = new Map<string, typeof myToolsCreator.items[number]>()
+    for (const card of [...myToolsCreator.items, ...myToolsMaintainer.items]) {
+      const existing = myMerged.get(card.id)
+      if (!existing) {
+        myMerged.set(card.id, card)
+      } else {
+        const relations = Array.from(new Set([...(existing.relations || []), ...(card.relations || [])]))
+        myMerged.set(card.id, {
+          ...card,
+          relations,
+          submissions: card.submissions?.length ? card.submissions : existing.submissions,
+          returned_reason: card.returned_reason ?? existing.returned_reason,
+          pending_version: card.pending_version ?? existing.pending_version,
+        })
+      }
+    }
+    for (const card of myMerged.values()) {
+      const hasSubmissions = Boolean(card.submissions?.length || card.pending_version || card.returned_reason)
+      if (card.status === 'DRAFT' && !hasSubmissions) continue
+      const existing = byId.get(card.id)
+      const entry = toEntry(card, hub.uid)
+      if (existing?.api?.actions?.includes('tools.read')) {
+        entry.api = { ...entry.api, actions: existing.api.actions }
+      }
+      byId.set(card.id, entry)
     }
     for (const card of favorites.items) {
       const entry = toEntry(card, hub.uid)
@@ -275,6 +488,8 @@ export async function loadApi(requestGeneration = authGeneration): Promise<boole
           ...entry.api,
           pendingVersion: existing.api.pendingVersion,
           returnedReason: existing.api.returnedReason,
+          submissions: existing.api.submissions,
+          relations: existing.api.relations,
         }
       }
       byId.set(card.id, entry)
@@ -284,7 +499,10 @@ export async function loadApi(requestGeneration = authGeneration): Promise<boole
       const existing = byId.get(review.tool.id)
       if (existing) {
         existing.reviews = [{ uid: hub.uid, score: review.score, text: review.text, time: Date.parse(review.updated_at || '') || Date.now() }]
-        if (existing.api) existing.api.myReviewEtag = review.etag
+        if (existing.api) {
+          existing.api.myReviewEtag = review.etag
+          existing.api.myReviewState = 'ACTIVE'
+        }
       } else {
         const entry = toEntryFromBrief(review.tool, hub.uid, review)
         reviewOnly.set(review.tool.id, entry)
@@ -299,7 +517,11 @@ export async function loadApi(requestGeneration = authGeneration): Promise<boole
     if (requestGeneration !== authGeneration) return false
     hub.entries = [...byId.values()]
     detailCache.clear()
-    hub.notices = notifications.items.map(notice => toNotice(notice, hub.uid))
+    if (!apiModuleErrors.notifications) {
+      hub.notices = notifications.items.map(notice => toNotice(notice, hub.uid))
+      apiUnreadCount.value = notifications.unread_count ?? hub.notices.filter(n => !n.read).length
+    }
+    apiAuthenticated.value = true
     apiReady.value = true
     return true
   } catch (error) {
@@ -320,6 +542,7 @@ async function hydrateEntry(entry: Entry): Promise<void> {
     applyDetail(entry, detail, hub.uid)
     const reviews = await getReviews(entry.id)
     applyReviews(entry, reviews.items, reviews, hub.uid)
+    if (entry.api) entry.api.reviewsCursor = reviews.next_cursor || null
   })()
   detailCache.set(entry.id, task)
   try {
@@ -375,7 +598,7 @@ refreshDirectory()
 window.addEventListener('storage',event=>{if(event.key===roleKey) refreshDirectory()})
 export function roleName(id:RoleId) { return directory.value.names[id].name }
 export function accountRole(uid:number) {
-  if (apiMode) return apiRole.value || '员工'
+  if (apiMode) return apiActiveView.value?.display_name || apiRole.value || '员工'
   return roleName(assignmentsFor(uid,'release.review')[0]?.roleId ?? 'staff')
 }
 export async function rename(id:RoleId,revision:number,input:string) {
@@ -393,7 +616,12 @@ export async function rename(id:RoleId,revision:number,input:string) {
   if (navigator.locks) await navigator.locks.request(roleKey,commit)
   else commit()
 }
-export const mine = computed(() => hub.entries.filter(e => e.author === hub.uid))
+export const mine = computed(() => hub.entries.filter(e =>
+  e.author === hub.uid || e.api?.relations?.includes('creator'),
+))
+export const maintained = computed(() => hub.entries.filter(e =>
+  e.api?.relations?.includes('maintainer'),
+))
 export const views = computed(() => demoViews(hub.uid, me.value.domain, mine.value.length > 0))
 const preference = (uid=hub.uid) => `${prefix}easyhub:view:${uid}`
 export function resetDemo() {
@@ -417,7 +645,7 @@ export function selectView(id: string) {
 export const bookmarks = computed(() => library.value.filter(e => e.savers.includes(hub.uid)))
 export const notices = computed(() => hub.notices.filter(n => n.uid === hub.uid))
 export const page = ref<'驾驶舱' | '工具集市' | '排行榜' | '我的空间' | '审核中心' | '系统管理'>(apiMode?'工具集市':'驾驶舱')
-export const space = ref<'我的发布' | '草稿箱' | '我的收藏' | '我的评价'>('我的发布')
+export const space = ref<'我的发布' | '我维护' | '交接' | '草稿箱' | '我的收藏' | '我的评价'>('我的发布')
 export const drafts = computed<Draft[]>(() => {
   if (!apiMode) return (hub.drafts ?? []).filter(d => d.uid === hub.uid)
   return apiDraftItems.value.map(item => ({
@@ -432,6 +660,7 @@ export const drafts = computed<Draft[]>(() => {
     desc: '',
     instructions: '',
     tags: '',
+    reason: item.returned_reason || undefined,
     area: '综合办公',
     manifest: { environment: '', access: '', fields: [] },
     mode: 'url',
@@ -461,10 +690,22 @@ export const order = ref<Sort>('综合排序')
 export const limitedOnly = ref(false)
 export const onlyHighScore = ref(false)
 export const menu = ref('')
-export const modal = ref<'detail' | 'publish' | 'rules' | 'person' | 'switch' | 'review' | ''>('')
+export const modal = ref<'detail' | 'publish' | 'rules' | 'person' | 'switch' | 'review' | 'transfer' | 'statistics' | 'audit' | 'applications' | ''>('')
+export const transferTargetId = ref('')
+export const publishDirty = ref(false)
 export const selected = ref<Entry>()
+export function openTransfer(id: string) {
+  if (!id) return
+  transferTargetId.value = id
+  menu.value = ''
+  modal.value = 'transfer'
+  if (apiMode || isDemo) replaceHash(`#transfer/${encodeURIComponent(id)}`)
+}
 export const profile = ref(0)
 export const ranking = ref<'贡献者榜' | '工具榜'>('贡献者榜')
+export const rankingsEntity = ref<'tool' | 'person' | 'department'>('tool')
+export const rankingsMetric = ref('contribution')
+export const rankingsDomainId = ref('')
 export const message = ref('')
 let timer: ReturnType<typeof setTimeout>
 export function toast(text: string) {
@@ -501,6 +742,15 @@ export function navigate(to: typeof page.value) {
   if (!apiMode && ((to==='审核中心' && !reviewer.value) || (to==='系统管理' && !canAdmin.value))) return
   closeModal(); menu.value = ''
   page.value = to
+  if (apiMode || isDemo) {
+    const routeHash = to === '我的空间'
+      ? `#workspace/${encodeURIComponent(space.value)}`
+      : to === '排行榜'
+        ? `#rankings/${encodeURIComponent(rankingsEntity.value)}`
+        : ''
+    replaceHash(routeHash)
+  }
+  savePrefs()
   window.scrollTo({ top: 0 })
 }
 export function toSpace(which: typeof space.value) { space.value = which; navigate('我的空间') }
@@ -524,26 +774,209 @@ export function openDetail(e: Entry, review = false, ratings = false) {
     void hydrateEntry(e)
   }
 }
-export function openHash() {
-  if (!location.hash.startsWith('#tool/')) { closeModal(); return }
-  if (apiMode && !apiAuthenticated.value) return
-  const e = library.value.find(e => '#tool/' + e.id === location.hash)
-  if (e) openDetail(e)
-  else { closeModal(); toast('此工具不可用或不在你的访问范围内') }
+export async function refreshEntry(entry: Entry): Promise<void> {
+  if (!apiMode) return
+  try {
+    const detail = await getTool(entry.id)
+    applyDetail(entry, detail, hub.uid)
+    const reviews = await getReviews(entry.id)
+    if (reviews.next_cursor) {
+      // Keep first page summary; more can be loaded by the detail view.
+    }
+    applyReviews(entry, reviews.items, reviews, hub.uid)
+  } catch {
+    /* Callers already completed the primary action; retry sync separately. */
+  }
 }
-function replaceHash(hash: string) {
+
+export async function openHash(): Promise<void> {
+  const hash = location.hash
+  if (!hash || hash === '#') { closeModal(); return }
+  if (hash.startsWith('#workspace/')) {
+    if (apiMode && !apiAuthenticated.value) return
+    let tab = ''
+    try { tab = decodeURIComponent(hash.slice('#workspace/'.length)) } catch { tab = '' }
+    const allowed = ['我的发布', '我维护', '交接', '草稿箱', '我的收藏', '我的评价']
+    if (!allowed.includes(tab)) { toast('该页面目标不可用，已返回个人页'); page.value = '驾驶舱'; return }
+    space.value = tab as typeof space.value
+    page.value = '我的空间'
+    return
+  }
+  if (hash.startsWith('#approval/')) {
+    if (apiMode && !apiAuthenticated.value) return
+    const id = decodeURIComponent(hash.slice('#approval/'.length))
+    if (!id) { toast('审批目标不可用'); return }
+    if (apiMode && !apiHasReview.value) { toast('当前账号没有可用的审核任职，此目标不可用'); return }
+    pendingApprovalId.value = id
+    page.value = '审核中心'
+    return
+  }
+  if (hash.startsWith('#transfer/')) {
+    if (apiMode && !apiAuthenticated.value) return
+    const id = decodeURIComponent(hash.slice('#transfer/'.length))
+    if (!id) { toast('交接目标不可用'); return }
+    transferTargetId.value = id
+    modal.value = 'transfer'
+    return
+  }
+  if (hash.startsWith('#rankings/')) {
+    if (apiMode && !apiAuthenticated.value) return
+    const entity = decodeURIComponent(hash.slice('#rankings/'.length))
+    if (!['tool', 'person', 'department'].includes(entity)) { toast('榜单目标不可用'); return }
+    if (apiMode && !apiCanRankings.value) { toast('当前账号没有排行榜查看资格，此目标不可用'); return }
+    rankingsEntity.value = entity as typeof rankingsEntity.value
+    page.value = '排行榜'
+    return
+  }
+  if (!hash.startsWith('#tool/')) { closeModal(); return }
+  if (apiMode && !apiAuthenticated.value) return
+  const toolId = hash.slice('#tool/'.length)
+  if (!toolId || toolId.includes('/') || toolId.includes('?') || toolId.includes('#')) {
+    closeModal(); toast('此工具不可用或不在你的访问范围内'); return
+  }
+  const known = library.value.find(e => e.id === toolId)
+  if (known) {
+    openDetail(known)
+    return
+  }
+  if (!apiMode) {
+    closeModal(); toast('此工具不可用或不在你的访问范围内'); return
+  }
+  const generation = authGeneration
+  try {
+    const detail = await getTool(toolId)
+    if (generation !== authGeneration) return
+    const entry = toEntry(detail as unknown as import('./api/types').ApiToolCard, hub.uid)
+    applyDetail(entry, detail, hub.uid)
+    const existing = hub.entries.find(e => e.id === entry.id)
+    const target = existing || entry
+    if (!existing) hub.entries = [entry, ...hub.entries]
+    openDetail(target)
+    try {
+      const reviews = await getReviews(target.id)
+      if (generation !== authGeneration) return
+      applyReviews(target, reviews.items, reviews, hub.uid)
+      if (target.api) target.api.reviewsCursor = reviews.next_cursor || null
+    } catch {
+      /* Detail remains readable; review list fails locally. */
+    }
+  } catch {
+    if (generation !== authGeneration) return
+    closeModal(); toast('此工具不可用或不在你的访问范围内')
+  }
+}
+export function replaceHash(hash: string) {
   if (location.hash !== hash) history.replaceState(null, '', location.href.split('#')[0] + hash)
 }
 export function closeModal() {
-  modal.value = ''; selected.value = undefined; activeDraft.value=undefined
-  if (location.hash.startsWith('#tool/')) replaceHash('')
+  modal.value = ''; selected.value = undefined; activeDraft.value=undefined; publishDirty.value=false; transferTargetId.value=''
+  if (/^#(tool|transfer|approval|workspace|rankings)\//.test(location.hash)) replaceHash('')
 }
 export async function refreshDrafts() {
   if (!apiMode) return
   try {
     const page = await getDrafts()
     apiDraftItems.value = page.items || []
+    apiCursors.drafts = page.next_cursor || null
   } catch { /* Keep the last readable list. */ }
+}
+
+function mergeEntryInHub(entry: Entry) {
+  const existing = hub.entries.find(item => item.id === entry.id)
+  if (!existing) {
+    hub.entries = [...hub.entries, entry]
+    return entry
+  }
+  if (existing.api?.relations && entry.api) {
+    entry.api.relations = Array.from(new Set([...(existing.api.relations || []), ...(entry.api.relations || [])]))
+  }
+  Object.assign(existing, entry)
+  return existing
+}
+
+export async function loadMoreSpace(kind: 'mine' | 'maintained' | 'favorites' | 'reviews' | 'drafts') {
+  if (!apiMode) return
+  const cursor = apiCursors[kind]
+  if (!cursor) return
+  try {
+    if (kind === 'mine' || kind === 'maintained') {
+      const page = await getMyTools(kind === 'mine' ? 'creator' : 'maintainer', cursor)
+      apiCursors[kind] = page.next_cursor || null
+      for (const card of page.items || []) {
+        const hasSubmissions = Boolean(card.submissions?.length || card.pending_version || card.returned_reason)
+        if (card.status === 'DRAFT' && !hasSubmissions) continue
+        mergeEntryInHub(toEntry(card, hub.uid))
+      }
+      return
+    }
+    if (kind === 'favorites') {
+      const page = await getFavorites(cursor)
+      apiCursors.favorites = page.next_cursor || null
+      for (const card of page.items || []) {
+        const entry = toEntry(card, hub.uid)
+        entry.savers = Array.from(new Set([...entry.savers, hub.uid]))
+        mergeEntryInHub(entry)
+      }
+      return
+    }
+    if (kind === 'drafts') {
+      const page = await getDrafts(cursor)
+      apiCursors.drafts = page.next_cursor || null
+      const known = new Set(apiDraftItems.value.map(item => item.version_id))
+      apiDraftItems.value = [
+        ...apiDraftItems.value,
+        ...(page.items || []).filter(item => !known.has(item.version_id)),
+      ]
+      return
+    }
+    if (kind === 'reviews') {
+      const page = await getMyReviews(cursor)
+      apiCursors.reviews = page.next_cursor || null
+      for (const review of page.items || []) {
+        let entry = hub.entries.find(item => item.id === review.tool.id)
+        if (!entry) {
+          entry = toEntryFromBrief(review.tool, hub.uid, review)
+          hub.entries = [...hub.entries, entry]
+        } else {
+          const mappedReview = { uid: hub.uid, score: review.score, text: review.text, time: Date.parse(review.updated_at || '') || Date.now() }
+          if (!entry.reviews.some(item => item.uid === hub.uid)) entry.reviews = [mappedReview, ...entry.reviews]
+          if (entry.api) {
+            entry.api.myReviewEtag = review.etag
+            entry.api.myReviewState = 'ACTIVE'
+          }
+        }
+      }
+    }
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '加载更多失败，请重试')
+  }
+}
+
+export async function retryNotifications() {
+  if (!apiMode) return
+  try {
+    const page = await getNotifications()
+    hub.notices = (page.items || []).map(notice => toNotice(notice, hub.uid))
+    apiCursors.notices = page.next_cursor || null
+    apiUnreadCount.value = page.unread_count ?? hub.notices.filter(n => !n.read).length
+    delete apiModuleErrors.notifications
+  } catch (error) {
+    apiModuleErrors.notifications = error instanceof Error ? error.message : '消息加载失败'
+  }
+}
+
+export async function loadMoreNotices() {
+  if (!apiMode || !apiCursors.notices) return
+  try {
+    const page = await getNotifications(apiCursors.notices)
+    apiCursors.notices = page.next_cursor || null
+    const known = new Set(hub.notices.map(notice => notice.id))
+    const more = (page.items || []).map(notice => toNotice(notice, hub.uid)).filter(notice => !known.has(notice.id))
+    hub.notices = [...hub.notices, ...more]
+    if (typeof page.unread_count === 'number') apiUnreadCount.value = page.unread_count
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '消息加载失败，请重试')
+  }
 }
 export async function publish(e?: Entry) {
   if (apiMode) {
@@ -578,10 +1011,12 @@ export async function resumeDraft(d:Draft) {
         getVersion(meta.versionId),
         listDomains(),
       ])
-      selected.value = mine.value.find(e => e.id === meta.toolId)
+      selected.value = hub.entries.find(e => e.id === meta.toolId) || mine.value.find(e => e.id === meta.toolId)
       const ownDeptName = apiMe.value?.department?.name || me.value.domain
-      activeDraft.value = draftFromVersion(version, hub.uid, domainPage.items || [], ownDeptName)
+      const ownDeptId = apiMe.value?.department?.id
+      activeDraft.value = draftFromVersion(version, hub.uid, domainPage.items || [], ownDeptName, ownDeptId)
       modal.value = 'publish'
+      publishDirty.value = false
     } catch (error) {
       toast(error instanceof Error ? error.message : '草稿加载失败')
     }
@@ -667,7 +1102,8 @@ export async function submitReview(e: Entry, score: number, text: string) {
   }, ...e.reviews.filter(r => r.uid !== hub.uid)]
   if (e.api) {
     e.api.reviewCount = result.review_count
-    e.api.myReviewEtag = saved?.etag
+    e.api.myReviewEtag = result.my_review_etag || saved?.etag
+    e.api.myReviewState = result.my_review_state || 'ACTIVE'
   }
 }
 export async function deleteEntryReview(e: Entry) {
@@ -683,25 +1119,125 @@ export async function deleteEntryReview(e: Entry) {
   e.reviews = e.reviews.filter(r=>r.uid!==hub.uid)
   if (e.api) {
     e.api.reviewCount = result.review_count
-    e.api.myReviewEtag = undefined
+    e.api.myReviewEtag = result.my_review_etag || etag
+    e.api.myReviewState = result.my_review_state || 'RETRACTED'
   }
 }
+export async function startNewVersion(e: Entry) {
+  if (!apiMode) return
+  const existing = apiDraftItems.value.find(item => item.tool_id === e.id && (item.state === 'DRAFT' || item.state === 'RETURNED'))
+  if (existing) {
+    const draft = drafts.value.find(d => d.api?.versionId === existing.version_id)
+    if (draft) {
+      await resumeDraft(draft)
+      return
+    }
+  }
+  const current = e.version || '1.0.0'
+  const parts = current.split('.').map(Number)
+  const suggestion = parts.length === 3 && parts.every(Number.isInteger)
+    ? `${parts[0]}.${parts[1]}.${parts[2] + 1}`
+    : '1.0.0'
+  const next = window.prompt('请输入新版本号（须高于当前版本，格式 主.次.修订）', suggestion)?.trim()
+  if (!next) return
+  try {
+    const created = await createVersion(e.id, { semver: next, change_note: '' })
+    await refreshDrafts()
+    const draft = drafts.value.find(d => d.api?.versionId === created.version_id)
+    if (draft) {
+      await resumeDraft(draft)
+    } else {
+      toast('新版本草稿已创建，请在草稿箱继续编辑')
+    }
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '无法创建新版本')
+  }
+}
+
 export function notify(e: Entry, text: string) {
   if (apiMode) return
   hub.notices.unshift({entry:e.id, text, read:false, uid:e.author})
 }
-export function openNotice(notice: { id?: string; entry: string; read: boolean }) {
+async function markNoticeRead(notice: { id?: string; read: boolean }) {
+  if (notice.read) return
   notice.read = true
+  const previousUnread = apiUnreadCount.value
+  if (apiMode) apiUnreadCount.value = Math.max(0, apiUnreadCount.value - 1)
   if (apiMode && notice.id) {
-    void readNotification(notice.id).catch(() => {})
+    try {
+      await readNotification(notice.id)
+    } catch (error) {
+      notice.read = false
+      apiUnreadCount.value = previousUnread
+      toast(error instanceof Error ? `已读同步失败：${error.message}` : '已读同步失败，可重试')
+    }
   }
-  const entry = hub.entries.find(e => e.id === notice.entry)
-  if (entry) openDetail(entry)
-  else toast('关联工具已不可见')
+}
+
+export async function openNotice(notice: {
+  id?: string
+  entry: string
+  read: boolean
+  targetType?: string
+  targetId?: string
+}) {
+  const targetType = notice.targetType || (notice.entry ? 'tool' : '')
+  const targetId = notice.targetId || notice.entry
+  void markNoticeRead(notice)
+  if (targetType === 'approval' && targetId) {
+    pendingApprovalId.value = targetId
+    if (apiMode) navigate('审核中心')
+    return
+  }
+  if (targetType === 'version' && targetId) {
+    pendingVersionId.value = targetId
+    if (apiMode) {
+      const ownerTool = hub.entries.find(entry =>
+        entry.api?.submissions?.some(item => item.id === targetId),
+      )
+      if (ownerTool) {
+        selected.value = ownerTool
+        await publish(ownerTool)
+      } else {
+        navigate('驾驶舱')
+        toast('该退回版本已不可处理或已更新')
+      }
+      return
+    }
+  }
+  if (targetType === 'transfer' && targetId) {
+    openTransfer(targetId)
+    return
+  }
+  if (targetType === 'tool' && targetId) {
+    const entry = hub.entries.find(e => e.id === targetId)
+    if (entry) {
+      openDetail(entry)
+    } else if (apiMode) {
+      location.hash = `#tool/${encodeURIComponent(targetId)}`
+      await openHash()
+    } else {
+      toast('关联工具已不可见')
+    }
+    return
+  }
+  if (apiMode) navigate('我的空间')
+  else toast('消息目标不可用')
 }
 export async function markAllNotices() {
+  if (!apiMode) {
+    notices.value.forEach(notice => { notice.read = true })
+    return
+  }
+  const previous = notices.value.map(notice => notice.read)
+  const previousCount = apiUnreadCount.value
   notices.value.forEach(notice => { notice.read = true })
-  if (apiMode) {
-    try { await readAllNotifications() } catch { /* keep local read state */ }
+  apiUnreadCount.value = 0
+  try {
+    await readAllNotifications()
+  } catch (error) {
+    notices.value.forEach((notice, index) => { notice.read = previous[index] ?? notice.read })
+    apiUnreadCount.value = previousCount
+    toast(error instanceof Error ? `已读同步失败：${error.message}` : '已读同步失败，可重试')
   }
 }

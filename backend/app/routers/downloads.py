@@ -28,6 +28,7 @@ from ..models import (
 from ..schemas import VersionRef
 from ..security import application_from_key
 from ..services import access, score
+from ..services.artifacts import artifact_ready, check_summary
 from ..timeutil import iso, now_utc
 
 router = APIRouter(tags=["downloads"])
@@ -60,8 +61,8 @@ def create_download(
     if version.source_type != "FILE":
         raise conflict("NOT_A_FILE", "外链资源不提供文件分发，请使用外链入口。")
     artifact = db.get(Artifact, version.artifact_id) if version.artifact_id else None
-    if artifact is None or artifact.check_state != "PASSED":
-        raise conflict("ARTIFACT_NOT_READY", "附件尚未通过检查，不能分发。")
+    if not artifact_ready(artifact, settings):
+        raise conflict("ARTIFACT_NOT_READY", "附件尚未通过当前策略要求的检查，不能分发。")
 
     assignment_id = request.headers.get("X-Assignment-Id")
     if assignment_id:
@@ -118,6 +119,8 @@ def download_content(
     artifact = db.get(Artifact, download.artifact_id)
     if tool is None or version is None or artifact is None:
         raise not_found()
+    if not artifact_ready(artifact, settings):
+        raise conflict("ARTIFACT_NOT_READY", "附件当前未通过策略要求的检查，不能分发。")
 
     app = None
     app_key = request.headers.get("X-App-Key")
@@ -166,13 +169,29 @@ def download_content(
             or not access.version_visible(db, tool, version, owner, app_department)
         ):
             raise forbidden("应用授权范围已变更，不能再获取该文件。", "DOWNLOAD_FORBIDDEN")
+        consumer_department_id = app.department_id
         if download.person_id != app.owner_id:
             delegated = db.get(Person, download.person_id)
             if delegated is None or access.active_membership(
                 db, delegated.id, None, app.org_id
             ) is None:
                 raise forbidden("委托用户已失效。", "DELEGATE_INACTIVE")
-        consumer_department_id = app.department_id
+            delegated_membership = access.active_membership(
+                db, delegated.id, None, app.org_id
+            )
+            delegated_department = (
+                db.get(Department, delegated_membership.department_id)
+                if delegated_membership is not None
+                else None
+            )
+            if delegated_department is None or not access.version_visible(
+                db, tool, version, delegated, delegated_department
+            ):
+                raise forbidden(
+                    "委托用户当前访问范围已变更，不能再获取该文件。",
+                    "DOWNLOAD_FORBIDDEN",
+                )
+            consumer_department_id = delegated_department.id
     else:
         if person is None or download.org_id != person.org_id or download.person_id != person.id:
             raise not_found()
@@ -229,7 +248,11 @@ def download_content(
                     type="DOWNLOAD_COMPLETED",
                     tool_id=tool.id,
                     version_id=version.id,
-                    person_id=None if app is not None else person.id,
+                    person_id=(
+                        None
+                        if app is not None and download.person_id == app.owner_id
+                        else download.person_id
+                    ),
                     app_id=app.id if app is not None else None,
                     channel="APP" if app is not None else "WEB",
                     occurred_at=now,
